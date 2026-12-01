@@ -1,0 +1,230 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
+use App\Enums\ReceiptLineType;
+use App\Enums\ReservationStatus;
+use App\Enums\SessionStatus;
+use App\Enums\TabStatus;
+use App\Models\Receipt;
+use App\Models\Tab;
+use App\Models\User;
+use App\Support\Shift;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class BillingService
+{
+    public function __construct(
+        private readonly TableSessionService $sessionService,
+    ) {}
+
+    /**
+     * Compute live or stopped billing preview for an open Tab.
+     *
+     * @return array{
+     *     table_subtotal: float,
+     *     fnb_subtotal: float,
+     *     gross_total: float,
+     *     prepayment_deduction: float,
+     *     total_due: float,
+     *     segments: list<array{description: string, minutes: int, hourly_rate: float, amount: float, is_live: bool}>,
+     *     fnb_lines: list<array{description: string, quantity: int, unit_price: float, amount: float}>
+     * }
+     */
+    public function preview(Tab $tab, ?DateTimeInterface $asOf = null): array
+    {
+        $asOf = CarbonImmutable::instance($asOf ?? Carbon::now())->setTimezone(config('app.timezone'));
+        $tab->loadMissing(['tableSession.segments.table', 'tableSession.reservation', 'orders.items']);
+
+        $segmentsOut = [];
+        $tableSubtotal = 0.0;
+
+        if ($tab->tableSession !== null) {
+            foreach ($tab->tableSession->segments as $idx => $segment) {
+                $minutes = $segment->liveMinutes($asOf);
+                $amount = $segment->liveAmount($asOf);
+                $tableSubtotal += $amount;
+                $tableName = $segment->table?->name ?? 'Table';
+                $typeLabel = $segment->table?->type?->label() ?? '';
+
+                $segmentsOut[] = [
+                    'description' => sprintf(
+                        'Seg %d · %s (%s) — %d min @ ₱%s/hr',
+                        $idx + 1,
+                        $tableName,
+                        $typeLabel,
+                        $minutes,
+                        number_format((float) $segment->hourly_rate, 2)
+                    ),
+                    'minutes' => $minutes,
+                    'hourly_rate' => (float) $segment->hourly_rate,
+                    'amount' => $amount,
+                    'is_live' => $segment->ended_at === null,
+                ];
+            }
+        }
+
+        $tableSubtotal = round($tableSubtotal, 2);
+        $fnbLines = [];
+        $fnbSubtotal = 0.0;
+
+        foreach ($tab->orders->where('status', OrderStatus::Confirmed) as $order) {
+            foreach ($order->items as $item) {
+                $fnbSubtotal += (float) $item->line_total;
+                $fnbLines[] = [
+                    'description' => "[R{$order->round_no}] {$item->name}",
+                    'quantity' => $item->quantity,
+                    'unit_price' => (float) $item->unit_price,
+                    'amount' => (float) $item->line_total,
+                ];
+            }
+        }
+
+        $fnbSubtotal = round($fnbSubtotal, 2);
+        $gross = round($tableSubtotal + $fnbSubtotal, 2);
+        $verifiedPrepay = $tab->verifiedPrepayment();
+        $appliedPrepay = min($gross, $verifiedPrepay);
+        $totalDue = max(0.0, round($gross - $appliedPrepay, 2));
+
+        return [
+            'table_subtotal' => $tableSubtotal,
+            'fnb_subtotal' => $fnbSubtotal,
+            'gross_total' => $gross,
+            'prepayment_deduction' => round($appliedPrepay, 2),
+            'total_due' => $totalDue,
+            'segments' => $segmentsOut,
+            'fnb_lines' => $fnbLines,
+        ];
+    }
+
+    /**
+     * Finalize billing on an open Tab: stops active session if running, records payment, and issues Official Receipt.
+     */
+    public function checkout(
+        Tab $tab,
+        PaymentMethod $paymentMethod,
+        float $amountTendered,
+        ?string $paymentReference,
+        User $cashier,
+        ?DateTimeInterface $now = null,
+    ): Receipt {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($tab, $paymentMethod, $amountTendered, $paymentReference, $cashier, $now): Receipt {
+            /** @var Tab $lockedTab */
+            $lockedTab = Tab::query()->with(['tableSession.reservation', 'orders.items'])->lockForUpdate()->findOrFail($tab->id);
+
+            if ($lockedTab->status !== TabStatus::Open) {
+                throw ValidationException::withMessages(['tab' => 'This tab has already been settled.']);
+            }
+
+            $session = $lockedTab->tableSession;
+            if ($session !== null && $session->status === SessionStatus::Active) {
+                $session = $this->sessionService->stopSession($session, $cashier, $now);
+                $lockedTab->setRelation('tableSession', $session);
+            }
+
+            $lockedTab->load(['tableSession.segments.table', 'tableSession.reservation', 'orders.items']);
+            $breakdown = $this->preview($lockedTab, $now);
+
+            if ($breakdown['gross_total'] <= 0 && empty($breakdown['segments']) && empty($breakdown['fnb_lines'])) {
+                throw ValidationException::withMessages(['tab' => 'Cannot issue a receipt for an empty tab with zero table time and zero orders.']);
+            }
+
+            $totalDue = $breakdown['total_due'];
+            $tendered = $paymentMethod === PaymentMethod::Cash
+                ? round($amountTendered, 2)
+                : ($amountTendered > 0 ? round($amountTendered, 2) : $totalDue);
+
+            if ($tendered + 1e-9 < $totalDue) {
+                throw ValidationException::withMessages([
+                    'amount_tendered' => 'Amount tendered (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
+                ]);
+            }
+
+            $ref = $paymentReference !== null && trim($paymentReference) !== '' ? trim($paymentReference) : null;
+            if ($paymentMethod->requiresReference() && $totalDue > 0 && $ref === null) {
+                throw ValidationException::withMessages([
+                    'payment_reference' => "Enter the {$paymentMethod->label()} reference number.",
+                ]);
+            }
+
+            $changeDue = $paymentMethod === PaymentMethod::Cash
+                ? max(0.0, round($tendered - $totalDue, 2))
+                : 0.0;
+
+            $shiftDate = Shift::dateFor($now)->toDateString();
+            $reservation = $session?->reservation;
+
+            $receipt = Receipt::query()->create([
+                'receipt_no' => Receipt::generateNumber($shiftDate),
+                'tab_id' => $lockedTab->id,
+                'table_session_id' => $session?->id,
+                'reservation_id' => $reservation?->id,
+                'customer_name' => $lockedTab->customer_name,
+                'shift_date' => $shiftDate,
+                'table_subtotal' => $breakdown['table_subtotal'],
+                'fnb_subtotal' => $breakdown['fnb_subtotal'],
+                'prepayment_deduction' => $breakdown['prepayment_deduction'],
+                'total_due' => $totalDue,
+                'amount_tendered' => $tendered,
+                'change_due' => $changeDue,
+                'payment_method' => $paymentMethod,
+                'payment_reference' => $ref,
+                'cashier_id' => $cashier->id,
+                'paid_at' => $now,
+            ]);
+
+            foreach ($breakdown['segments'] as $segLine) {
+                $receipt->lines()->create([
+                    'line_type' => ReceiptLineType::TableSegment,
+                    'description' => $segLine['description'],
+                    'quantity' => max(1, $segLine['minutes']),
+                    'unit_price' => round($segLine['hourly_rate'] / 60, 2),
+                    'amount' => $segLine['amount'],
+                ]);
+            }
+
+            foreach ($breakdown['fnb_lines'] as $fnbLine) {
+                $receipt->lines()->create([
+                    'line_type' => ReceiptLineType::Fnb,
+                    'description' => $fnbLine['description'],
+                    'quantity' => $fnbLine['quantity'],
+                    'unit_price' => $fnbLine['unit_price'],
+                    'amount' => $fnbLine['amount'],
+                ]);
+            }
+
+            if ($breakdown['prepayment_deduction'] > 0 && $reservation !== null) {
+                $receipt->lines()->create([
+                    'line_type' => ReceiptLineType::Prepayment,
+                    'description' => "Less: Verified GCash Reservation ({$reservation->code})",
+                    'quantity' => 1,
+                    'unit_price' => -$breakdown['prepayment_deduction'],
+                    'amount' => -$breakdown['prepayment_deduction'],
+                ]);
+            }
+
+            $lockedTab->update([
+                'status' => TabStatus::Closed,
+                'closed_at' => $now,
+            ]);
+
+            if ($session !== null) {
+                $session->update(['status' => SessionStatus::Billed]);
+            }
+
+            if ($reservation !== null && $reservation->status === ReservationStatus::Confirmed) {
+                $reservation->update(['status' => ReservationStatus::Completed]);
+            }
+
+            return $receipt->load(['lines', 'cashier', 'tab', 'tableSession.segments.table']);
+        });
+    }
+}

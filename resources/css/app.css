@@ -42,3 +42,14 @@
 [x-cloak] {
     display: none !important;
 }
+
+@media print {
+    nav,
+    .no-print {
+        display: none !important;
+    }
+
+    body {
+        background: #ffffff !important;
+    }
+}
