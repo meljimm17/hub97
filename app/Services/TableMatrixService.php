@@ -15,6 +15,7 @@ use DateTimeInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -59,6 +60,20 @@ class TableMatrixService
     }
 
     /**
+     * Throttled hold sweep for UI reads (runs at most once per 15s unless a custom timestamp is passed).
+     */
+    public function releaseExpiredHoldsThrottled(?DateTimeInterface $now = null): void
+    {
+        if ($now !== null) {
+            $this->releaseExpiredHolds($now);
+
+            return;
+        }
+
+        Cache::remember('hub97:holds_swept', 15, fn () => $this->releaseExpiredHolds());
+    }
+
+    /**
      * Build the 5-table × 10-hour live availability matrix for a shift date (AGENTS.md §7.1–7.3).
      *
      * @return array{
@@ -70,8 +85,8 @@ class TableMatrixService
      */
     public function buildMatrix(DateTimeInterface|string $shiftDate, ?DateTimeInterface $now = null): array
     {
+        $this->releaseExpiredHoldsThrottled($now);
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
-        $this->releaseExpiredHolds($now);
 
         $date = CarbonImmutable::parse($shiftDate, config('app.timezone'))->startOfDay();
         $dateString = $date->toDateString();

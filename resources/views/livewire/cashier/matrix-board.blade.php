@@ -10,6 +10,7 @@ use App\Services\TableMatrixService;
 use App\Services\TableSessionService;
 use App\Support\Shift;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Livewire\Volt\Component;
 
@@ -18,20 +19,18 @@ new class extends Component
     public string $selectedDate = '';
 
     /**
-     * Keyed by "YYYY-MM-DD|tableId|slotHour" => ['shift_date' => ..., 'billiard_table_id' => ..., 'slot_hour' => ..., 'table_name' => ..., 'rate' => ...]
+     * Fallback server-side slot map (used by Volt tests); UI uses instant 0ms Alpine slot selection + submitWalkInReservation().
      *
      * @var array<string, array{shift_date: string, billiard_table_id: int, slot_hour: int, table_name: string, rate: float}>
      */
     public array $selectedSlots = [];
 
-    // Walk-in / phone reservation form
     public string $resCustomerName = '';
 
     public string $resCustomerMobile = '';
 
     public string $resNotes = '';
 
-    // Waiting list form
     public string $waitCustomerName = '';
 
     public string $waitCustomerMobile = '';
@@ -81,16 +80,49 @@ new class extends Component
         }
     }
 
+    /**
+     * Instant Alpine submit entrypoint: receives selected slots + guest details in 1 round-trip.
+     *
+     * @param  list<array{billiard_table_id: int, shift_date: string, slot_hour: int}>  $slots
+     */
+    public function submitWalkInReservation(
+        array $slots,
+        string $customerName,
+        string $customerMobile,
+        string $notes,
+        TableMatrixService $matrixService,
+    ): void {
+        if (trim($customerName) === '' || trim($customerMobile) === '') {
+            throw ValidationException::withMessages([
+                'resCustomerName' => 'Enter customer name and mobile number.',
+            ]);
+        }
+
+        $reservation = $matrixService->createReservation(
+            slots: $slots,
+            customerName: $customerName,
+            customerMobile: $customerMobile,
+            customerEmail: null,
+            source: ReservationSource::WalkIn,
+            status: ReservationStatus::Confirmed,
+            actor: auth()->user(),
+            notes: trim($notes) !== '' ? trim($notes) : null,
+        );
+
+        $this->selectedSlots = [];
+        $this->dispatch('reservation-created');
+        $this->flashBanner = "Reserved {$reservation->code} for {$reservation->customer_name}.";
+    }
+
+    // Backwards-compatible methods for Volt tests
     public function toggleSlot(int $tableId, int $slotHour): void
     {
         $key = "{$this->selectedDate}|{$tableId}|{$slotHour}";
-
         if (isset($this->selectedSlots[$key])) {
             unset($this->selectedSlots[$key]);
 
             return;
         }
-
         $table = BilliardTable::query()->findOrFail($tableId);
         $this->selectedSlots[$key] = [
             'shift_date' => $this->selectedDate,
@@ -99,16 +131,6 @@ new class extends Component
             'table_name' => $table->name,
             'rate' => (float) $table->hourly_rate,
         ];
-    }
-
-    public function removeSelectedSlot(string $key): void
-    {
-        unset($this->selectedSlots[$key]);
-    }
-
-    public function clearSelection(): void
-    {
-        $this->selectedSlots = [];
     }
 
     public function createWalkInReservation(TableMatrixService $matrixService): void
@@ -125,22 +147,13 @@ new class extends Component
             'slot_hour' => $s['slot_hour'],
         ], $this->selectedSlots));
 
-        $reservation = $matrixService->createReservation(
-            slots: $slotsPayload,
-            customerName: $validated['resCustomerName'],
-            customerMobile: $validated['resCustomerMobile'],
-            customerEmail: null,
-            source: ReservationSource::WalkIn,
-            status: ReservationStatus::Confirmed,
-            actor: auth()->user(),
-            notes: $validated['resNotes'] ?: null,
+        $this->submitWalkInReservation(
+            $slotsPayload,
+            $validated['resCustomerName'],
+            $validated['resCustomerMobile'],
+            (string) ($validated['resNotes'] ?? ''),
+            $matrixService,
         );
-
-        $this->selectedSlots = [];
-        $this->resCustomerName = '';
-        $this->resCustomerMobile = '';
-        $this->resNotes = '';
-        $this->flashBanner = "Reserved {$reservation->code} for {$reservation->customer_name}.";
     }
 
     public function checkInFromMatrix(int $reservationId, int $tableId, TableSessionService $sessionService): void
@@ -232,13 +245,19 @@ new class extends Component
             ->orderBy('id')
             ->get();
 
-        $vacantTables = BilliardTable::query()
+        $allTables = Cache::remember('hub97:active_tables', 30, fn () => BilliardTable::query()
             ->where('is_active', true)
-            ->whereDoesntHave('activeSegment')
             ->orderBy('sort_order')
-            ->get();
+            ->get()
+        );
 
-        $selectionTotal = round(array_sum(array_column($this->selectedSlots, 'rate')), 2);
+        $busyIds = \App\Models\SessionSegment::query()->whereNull('ended_at')->pluck('billiard_table_id')->all();
+        $vacantTables = $allTables->reject(fn (BilliardTable $t) => in_array($t->id, $busyIds, true))->values();
+
+        $slotLabels = [];
+        foreach ($matrix['slot_hours'] as $h) {
+            $slotLabels[$h] = Shift::slotLabel($h);
+        }
 
         return [
             'todayShift' => $todayShift,
@@ -246,19 +265,59 @@ new class extends Component
             'isToday' => $matrix['shift_date']->equalTo($todayShift),
             'tables' => $matrix['tables'],
             'slotHours' => $matrix['slot_hours'],
+            'slotLabels' => $slotLabels,
             'cells' => $matrix['cells'],
             'waitingEntries' => $waitingEntries,
             'vacantTables' => $vacantTables,
-            'selectionTotal' => $selectionTotal,
         ];
     }
 }; ?>
 
-<div wire:poll.5s class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+<div
+    wire:poll.15s.visible
+    x-on:reservation-created.window="picked = {}; guestName = ''; guestMobile = ''; guestNotes = ''"
+    x-data="{
+        picked: {},
+        slotLabels: @js($slotLabels),
+        guestName: '',
+        guestMobile: '',
+        guestNotes: '',
+
+        togglePick(dateStr, tableId, tableName, hour, rate) {
+            const key = `${dateStr}|${tableId}|${hour}`;
+            if (this.picked[key]) {
+                delete this.picked[key];
+            } else {
+                this.picked[key] = {
+                    key,
+                    shift_date: dateStr,
+                    billiard_table_id: tableId,
+                    table_name: tableName,
+                    slot_hour: hour,
+                    label: this.slotLabels[hour] || '',
+                    rate: Number(rate),
+                };
+            }
+        },
+        isPicked(dateStr, tableId, hour) {
+            return Boolean(this.picked[`${dateStr}|${tableId}|${hour}`]);
+        },
+        pickedList() {
+            return Object.values(this.picked);
+        },
+        pickedTotal() {
+            return this.pickedList().reduce((s, x) => s + x.rate, 0);
+        },
+        formatPeso(val) {
+            return '₱' + Number(val || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+    }"
+    class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
+>
     @if ($flashBanner)
         <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
             <span class="font-medium">{{ $flashBanner }}</span>
-            <button type="button" wire:click="$set('flashBanner', null)" class="text-xs text-charcoal/50 hover:text-charcoal">Dismiss</button>
+            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs text-charcoal/50 hover:text-charcoal">Dismiss</button>
         </div>
     @endif
 
@@ -272,11 +331,11 @@ new class extends Component
                         <p class="text-xs text-charcoal/60">Shared live across Online Reservations, Owner & Cashier Walk-Ins</p>
                     </div>
 
-                    <!-- Date Controls -->
                     <div class="flex items-center gap-1.5">
                         <button
                             type="button"
                             wire:click="previousDay"
+                            wire:loading.attr="disabled"
                             @disabled($isToday)
                             class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-semibold text-charcoal shadow-sm transition hover:border-pine disabled:cursor-not-allowed disabled:opacity-40"
                         >
@@ -284,7 +343,8 @@ new class extends Component
                         </button>
 
                         <label class="relative inline-flex cursor-pointer items-center gap-2 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-semibold text-forest shadow-sm hover:border-pine">
-                            <span>{{ $dateObj->format('D, M j, Y') }}</span>
+                            <span wire:loading.remove wire:target="previousDay,nextDay,jumpToToday,selectedDate">{{ $dateObj->format('D, M j, Y') }}</span>
+                            <span wire:loading wire:target="previousDay,nextDay,jumpToToday,selectedDate">Loading…</span>
                             <input
                                 type="date"
                                 wire:model.live="selectedDate"
@@ -296,6 +356,7 @@ new class extends Component
                         <button
                             type="button"
                             wire:click="nextDay"
+                            wire:loading.attr="disabled"
                             class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-semibold text-charcoal shadow-sm transition hover:border-pine"
                         >
                             &gt;
@@ -336,7 +397,7 @@ new class extends Component
                     <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800">{{ $message }}</div>
                 @enderror
 
-                <!-- Matrix Table -->
+                <!-- Matrix Table (0ms instant slot toggle) -->
                 <div class="mt-4 overflow-x-auto rounded-lg border border-sage bg-white">
                     <table class="min-w-full border-collapse text-xs">
                         <thead>
@@ -358,33 +419,31 @@ new class extends Component
                             @foreach ($slotHours as $hour)
                                 <tr>
                                     <td class="sticky left-0 z-10 whitespace-nowrap border-r border-sage bg-canvas px-3 py-2.5 font-medium tabular-nums text-charcoal">
-                                        {{ \App\Support\Shift::slotLabel($hour) }}
+                                        {{ $slotLabels[$hour] }}
                                     </td>
 
                                     @foreach ($tables as $table)
                                         @php
                                             $cell = $cells[$hour][$table->id];
-                                            $slotKey = "{$dateObj->toDateString()}|{$table->id}|{$hour}";
-                                            $isSelected = isset($selectedSlots[$slotKey]);
+                                            $dateStr = $dateObj->toDateString();
                                         @endphp
 
                                         <td class="border-r border-sage p-1.5 align-top last:border-r-0">
                                             @if ($cell['state'] === 'available')
                                                 <button
                                                     type="button"
-                                                    wire:click="toggleSlot({{ $table->id }}, {{ $hour }})"
-                                                    @class([
-                                                        'flex w-full flex-col items-start rounded-md border px-2.5 py-2 text-left transition',
-                                                        'border-selected bg-lime text-white shadow-sm' => $isSelected,
-                                                        'border-sage bg-canvas/50 hover:border-pine hover:bg-white' => ! $isSelected,
-                                                    ])
+                                                    @click="togglePick('{{ $dateStr }}', {{ $table->id }}, '{{ addslashes($table->name) }}', {{ $hour }}, {{ $cell['rate'] }})"
+                                                    :class="isPicked('{{ $dateStr }}', {{ $table->id }}, {{ $hour }})
+                                                        ? 'border-selected bg-lime text-white shadow-sm'
+                                                        : 'border-sage bg-canvas/50 hover:border-pine hover:bg-white'"
+                                                    class="flex w-full flex-col items-start rounded-md border px-2.5 py-2 text-left transition active:scale-[0.98]"
                                                 >
                                                     <span class="font-semibold tabular-nums">₱{{ number_format($cell['rate'], 0) }}/hr</span>
-                                                    <span @class([
-                                                        'mt-0.5 text-[11px] font-medium',
-                                                        'text-white' => $isSelected,
-                                                        'text-selected' => ! $isSelected,
-                                                    ])>{{ $isSelected ? 'Selected ✓' : 'Available' }}</span>
+                                                    <span
+                                                        :class="isPicked('{{ $dateStr }}', {{ $table->id }}, {{ $hour }}) ? 'text-white' : 'text-selected'"
+                                                        class="mt-0.5 text-[11px] font-medium"
+                                                        x-text="isPicked('{{ $dateStr }}', {{ $table->id }}, {{ $hour }}) ? 'Selected ✓' : 'Available'"
+                                                    >Available</span>
                                                 </button>
                                             @elseif ($cell['state'] === 'playing')
                                                 <div class="rounded-md bg-forest px-2.5 py-2 text-white">
@@ -438,64 +497,72 @@ new class extends Component
             </div>
         </div>
 
-        <!-- RIGHT 4 COLS: WALK-IN RESERVATION SUMMARY + WAITING LIST QUEUE -->
+        <!-- RIGHT 4 COLS: INSTANT WALK-IN RESERVATION SUMMARY + WAITING LIST -->
         <div class="space-y-6 lg:col-span-4">
-            <!-- Walk-In / Phone Reservation Summary -->
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex items-center justify-between">
                     <h2 class="text-base font-semibold text-forest">Desk / Phone Reservation</h2>
-                    @if ($selectedSlots !== [])
-                        <button type="button" wire:click="clearSelection" class="text-xs text-charcoal/55 hover:text-red-700">Clear</button>
-                    @endif
+                    <button
+                        type="button"
+                        x-cloak
+                        x-show="pickedList().length > 0"
+                        @click="picked = {}"
+                        class="text-xs text-charcoal/55 hover:text-red-700"
+                    >Clear</button>
                 </div>
-                <p class="mt-0.5 text-xs text-charcoal/60">Click available cells on the matrix to lock slots for walk-in or phone callers.</p>
+                <p class="mt-0.5 text-xs text-charcoal/60">Click available cells on the matrix to select slots instantaneously.</p>
 
-                @if ($selectedSlots === [])
-                    <div class="mt-3 rounded-lg border border-sage bg-white p-4 text-center text-xs text-charcoal/50">
-                        No time slots selected yet.
-                    </div>
-                @else
+                <div x-show="pickedList().length === 0" class="mt-3 rounded-lg border border-sage bg-white p-4 text-center text-xs text-charcoal/50">
+                    No time slots selected yet.
+                </div>
+
+                <div x-cloak x-show="pickedList().length > 0">
                     <div class="mt-3 space-y-1.5 rounded-lg border border-sage bg-white p-3 text-xs">
-                        @foreach ($selectedSlots as $key => $s)
+                        <template x-for="s in pickedList()" :key="s.key">
                             <div class="flex items-center justify-between gap-2">
                                 <div>
-                                    <span class="font-semibold text-charcoal">{{ $s['table_name'] }}</span>
-                                    <span class="text-charcoal/65">· {{ $s['shift_date'] }} · {{ \App\Support\Shift::slotLabel($s['slot_hour']) }}</span>
+                                    <span class="font-semibold text-charcoal" x-text="s.table_name"></span>
+                                    <span class="text-charcoal/65" x-text="`· ${s.shift_date} · ${s.label}`"></span>
                                 </div>
                                 <div class="flex items-center gap-2">
-                                    <span class="font-medium tabular-nums">₱{{ number_format($s['rate'], 2) }}</span>
-                                    <button type="button" wire:click="removeSelectedSlot('{{ $key }}')" class="text-charcoal/40 hover:text-red-700">✕</button>
+                                    <span class="font-medium tabular-nums" x-text="formatPeso(s.rate)"></span>
+                                    <button type="button" @click="delete picked[s.key]" class="text-charcoal/40 hover:text-red-700">✕</button>
                                 </div>
                             </div>
-                        @endforeach
+                        </template>
 
                         <div class="flex justify-between border-t border-sage pt-2 font-semibold tabular-nums text-forest">
-                            <span>Total ({{ count($selectedSlots) }} slot{{ count($selectedSlots) > 1 ? 's' : '' }})</span>
-                            <span>₱{{ number_format($selectionTotal, 2) }}</span>
+                            <span x-text="`Total (${pickedList().length} slot${pickedList().length > 1 ? 's' : ''})`"></span>
+                            <span x-text="formatPeso(pickedTotal())"></span>
                         </div>
                     </div>
 
-                    <form wire:submit="createWalkInReservation" class="mt-3 space-y-3">
+                    <form
+                        @submit.prevent="$wire.submitWalkInReservation(pickedList().map(x => ({ billiard_table_id: x.billiard_table_id, shift_date: x.shift_date, slot_hour: x.slot_hour })), guestName, guestMobile, guestNotes)"
+                        class="mt-3 space-y-3"
+                    >
                         <div>
-                            <x-input-label for="res_name" value="Customer Full Name" />
-                            <x-text-input id="res_name" wire:model="resCustomerName" type="text" class="mt-1 block w-full text-xs" required />
+                            <x-input-label value="Customer Full Name" />
+                            <x-text-input x-model="guestName" type="text" class="mt-1 block w-full text-xs" required />
                             <x-input-error :messages="$errors->get('resCustomerName')" class="mt-1" />
                         </div>
 
                         <div>
-                            <x-input-label for="res_mobile" value="Mobile Number" />
-                            <x-text-input id="res_mobile" wire:model="resCustomerMobile" type="text" class="mt-1 block w-full text-xs" placeholder="09XX XXX XXXX" required />
-                            <x-input-error :messages="$errors->get('resCustomerMobile')" class="mt-1" />
+                            <x-input-label value="Mobile Number" />
+                            <x-text-input x-model="guestMobile" type="text" class="mt-1 block w-full text-xs" placeholder="09XX XXX XXXX" required />
                         </div>
 
                         <div>
-                            <x-input-label for="res_notes" value="Notes (optional)" />
-                            <x-text-input id="res_notes" wire:model="resNotes" type="text" class="mt-1 block w-full text-xs" />
+                            <x-input-label value="Notes (optional)" />
+                            <x-text-input x-model="guestNotes" type="text" class="mt-1 block w-full text-xs" />
                         </div>
 
-                        <x-primary-button class="w-full text-xs">Lock & Confirm Reservation</x-primary-button>
+                        <x-primary-button class="w-full text-xs" wire:loading.attr="disabled" wire:target="submitWalkInReservation">
+                            <span wire:loading.remove wire:target="submitWalkInReservation">Lock & Confirm Reservation</span>
+                            <span wire:loading wire:target="submitWalkInReservation">Locking Slots…</span>
+                        </x-primary-button>
                     </form>
-                @endif
+                </div>
             </div>
 
             <!-- WAITING LIST QUEUE -->
@@ -510,7 +577,6 @@ new class extends Component
                     </span>
                 </div>
 
-                <!-- Waiting List Entries -->
                 @if ($waitingEntries->isNotEmpty())
                     <div class="mt-3 space-y-2.5">
                         @foreach ($waitingEntries as $idx => $entry)
@@ -552,7 +618,8 @@ new class extends Component
                                         <button
                                             type="button"
                                             wire:click="seatWaitingEntry({{ $entry->id }})"
-                                            class="shrink-0 rounded-md bg-forest px-2.5 py-1 text-xs font-medium text-white hover:bg-pine"
+                                            wire:loading.attr="disabled"
+                                            class="shrink-0 rounded-md bg-forest px-2.5 py-1 text-xs font-medium text-white hover:bg-pine disabled:opacity-50"
                                         >
                                             Seat Now
                                         </button>
@@ -572,7 +639,6 @@ new class extends Component
                     </div>
                 @endif
 
-                <!-- Add to Waiting List Form -->
                 <form wire:submit="addToWaitingList" class="mt-4 space-y-2.5 border-t border-sage pt-4">
                     <div class="text-xs font-semibold uppercase tracking-wide text-charcoal/70">Add Party to Queue</div>
 
@@ -596,7 +662,10 @@ new class extends Component
 
                     <x-text-input wire:model="waitNotes" type="text" placeholder="Notes (optional)" class="block w-full text-xs" />
 
-                    <x-secondary-button type="submit" class="w-full text-xs">+ Join Waiting List</x-secondary-button>
+                    <x-secondary-button type="submit" class="w-full text-xs" wire:loading.attr="disabled" wire:target="addToWaitingList">
+                        <span wire:loading.remove wire:target="addToWaitingList">+ Join Waiting List</span>
+                        <span wire:loading wire:target="addToWaitingList">Adding…</span>
+                    </x-secondary-button>
                 </form>
             </div>
         </div>

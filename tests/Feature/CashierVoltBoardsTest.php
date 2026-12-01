@@ -175,4 +175,34 @@ class CashierVoltBoardsTest extends TestCase
             ->set('lowStockOnly', true)
             ->assertOk();
     }
+
+    public function test_instant_alpine_quick_submit_entrypoints_work_in_single_round_trip(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $table2 = BilliardTable::query()->where('name', 'Table 2')->firstOrFail();
+        $vip1 = BilliardTable::query()->where('name', 'VIP 1')->firstOrFail();
+        $sisig = MenuItem::query()->where('name', 'Sisig with Rice')->firstOrFail();
+
+        $board = Volt::test('cashier.pos-board')
+            ->call('startWalkInQuick', $table2->id, 'Quick Walk-In', 'VIP wait')
+            ->assertHasNoErrors();
+
+        $session = TableSession::query()->where('customer_name', 'Quick Walk-In')->firstOrFail();
+
+        $this->travel(12)->minutes();
+        $board->call('confirmTransferQuick', $session->id, $vip1->id)
+            ->assertHasNoErrors()
+            ->call('submitDraftRound', [$sisig->id => 2])
+            ->assertHasNoErrors();
+
+        $order = Order::query()->firstOrFail();
+        $this->assertSame(2, $order->items->first()->quantity);
+
+        $board->call('completeCheckoutQuick', $session->tab->id, 'cash', 1000.00, '')
+            ->assertHasNoErrors();
+
+        $this->assertSame(TabStatus::Closed, $session->tab->fresh()->status);
+    }
 }

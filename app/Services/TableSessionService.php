@@ -39,8 +39,8 @@ class TableSessionService
         ?string $notes = null,
         ?DateTimeInterface $now = null,
     ): TableSession {
+        $this->matrixService->releaseExpiredHoldsThrottled($now);
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
-        $this->matrixService->releaseExpiredHolds($now);
 
         return DB::transaction(function () use ($table, $staff, $customerName, $reservation, $notes, $now): TableSession {
             /** @var BilliardTable $lockedTable */
@@ -112,8 +112,8 @@ class TableSessionService
         User $staff,
         ?DateTimeInterface $now = null,
     ): TableSession {
+        $this->matrixService->releaseExpiredHoldsThrottled($now);
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
-        $this->matrixService->releaseExpiredHolds($now);
 
         return DB::transaction(function () use ($session, $destinationTable, $now): TableSession {
             /** @var TableSession $lockedSession */

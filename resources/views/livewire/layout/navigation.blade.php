@@ -59,7 +59,7 @@ new class extends Component
 
                 <div class="hidden items-center gap-1.5 sm:flex">
                     @foreach ($links as $link)
-                        <x-nav-link :href="route($link['route'])" :active="request()->routeIs($link['active'])" wire:navigate>
+                        <x-nav-link :href="route($link['route'])" :active="request()->routeIs($link['active'])" wire:navigate.hover>
                             {{ $link['label'] }}
                         </x-nav-link>
                     @endforeach

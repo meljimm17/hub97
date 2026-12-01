@@ -19,6 +19,7 @@ use App\Services\PosOrderService;
 use App\Services\TableMatrixService;
 use App\Services\TableSessionService;
 use App\Support\Shift;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Livewire\Volt\Component;
 
@@ -31,35 +32,30 @@ new class extends Component
     public ?int $selectedTabId = null;
 
     /**
-     * Draft round lines keyed by menu_item_id: [menuItemId => ['quantity' => int, 'notes' => string]]
+     * Server-side fallback cart (used by Livewire Volt tests); UI uses instant 0ms Alpine cart + submitDraftRound().
      *
      * @var array<int, array{quantity: int, notes: string}>
      */
     public array $cart = [];
 
-    // Start Walk-In modal state
     public ?int $walkInTableId = null;
 
     public string $walkInCustomerName = '';
 
     public string $walkInNotes = '';
 
-    // Transfer Table modal state
     public ?int $transferSessionId = null;
 
     public ?int $transferDestinationTableId = null;
 
-    // Counter Tab modal state
     public bool $showCounterTabModal = false;
 
     public string $counterCustomerName = '';
 
-    // Void Round state
     public ?int $voidingOrderId = null;
 
     public string $voidReason = '';
 
-    // Checkout modal state
     public bool $showCheckoutModal = false;
 
     public string $paymentMethod = 'cash';
@@ -72,12 +68,10 @@ new class extends Component
 
     public function mount(): void
     {
-        $firstOpenTab = Tab::query()
+        $this->selectedTabId = Tab::query()
             ->where('status', TabStatus::Open->value)
             ->latest('id')
-            ->first();
-
-        $this->selectedTabId = $firstOpenTab?->id;
+            ->value('id');
     }
 
     public function selectCategory(?int $categoryId = null): void
@@ -95,6 +89,111 @@ new class extends Component
         }
     }
 
+    // Instant Alpine submit entrypoints (single round-trip per DB mutation)
+    public function startWalkInQuick(int $tableId, string $customerName, string $notes, TableSessionService $sessionService): void
+    {
+        $table = BilliardTable::query()->findOrFail($tableId);
+        $session = $sessionService->startSession(
+            table: $table,
+            staff: auth()->user(),
+            customerName: $customerName,
+            notes: trim($notes) !== '' ? trim($notes) : null,
+        );
+
+        $this->selectedTabId = $session->tab?->id;
+        $this->cart = [];
+        $this->walkInTableId = null;
+        $this->flashBanner = "Started live timer on {$table->name} ({$session->customer_name}).";
+    }
+
+    public function confirmTransferQuick(int $sessionId, int $destinationTableId, TableSessionService $sessionService): void
+    {
+        if ($destinationTableId <= 0) {
+            throw ValidationException::withMessages([
+                'destination_table_id' => 'Select a vacant destination table.',
+            ]);
+        }
+
+        $session = TableSession::query()->findOrFail($sessionId);
+        $destination = BilliardTable::query()->findOrFail($destinationTableId);
+
+        $updated = $sessionService->transferTable($session, $destination, auth()->user());
+        $this->selectedTabId = $updated->tab?->id ?? $this->selectedTabId;
+        $this->transferSessionId = null;
+        $this->flashBanner = "Transferred {$updated->customer_name} to {$destination->name} (new segment opened).";
+    }
+
+    public function createCounterTabQuick(string $customerName, PosOrderService $posService): void
+    {
+        $tab = $posService->openCounterTab($customerName, auth()->user());
+        $this->selectedTabId = $tab->id;
+        $this->cart = [];
+        $this->showCounterTabModal = false;
+        $this->flashBanner = "Opened Counter Tab {$tab->code} ({$tab->customer_name}).";
+    }
+
+    /**
+     * @param  array<int|string, int>  $quantities
+     */
+    public function submitDraftRound(array $quantities, PosOrderService $posService): void
+    {
+        if ($this->selectedTabId === null) {
+            throw ValidationException::withMessages(['cart' => 'Start a table timer or open a Counter Tab first.']);
+        }
+
+        $tab = Tab::query()->findOrFail($this->selectedTabId);
+        $lines = [];
+        foreach ($quantities as $itemId => $qty) {
+            if ((int) $qty > 0) {
+                $lines[] = [
+                    'menu_item_id' => (int) $itemId,
+                    'quantity' => (int) $qty,
+                ];
+            }
+        }
+
+        $order = $posService->confirmRound($tab, $lines, auth()->user());
+        $this->cart = [];
+        $this->dispatch('round-confirmed');
+        $this->flashBanner = "Confirmed Round #{$order->round_no} on {$tab->customer_name} (stock deducted).";
+    }
+
+    public function confirmVoidQuick(int $orderId, string $reason, PosOrderService $posService): void
+    {
+        $order = Order::query()->with('tab')->findOrFail($orderId);
+        $posService->voidOrder($order, auth()->user(), $reason);
+        $this->voidingOrderId = null;
+        $this->voidReason = '';
+        $this->dispatch('void-completed');
+        $this->flashBanner = "Voided Round #{$order->round_no} and restored ingredient stock.";
+    }
+
+    public function completeCheckoutQuick(
+        int $tabId,
+        string $methodValue,
+        float $tendered,
+        string $reference,
+        BillingService $billingService,
+    ): void {
+        $tab = Tab::query()->findOrFail($tabId);
+        $method = PaymentMethod::from($methodValue);
+
+        $receipt = $billingService->checkout(
+            tab: $tab,
+            paymentMethod: $method,
+            amountTendered: $tendered,
+            paymentReference: $reference,
+            cashier: auth()->user(),
+        );
+
+        $this->showCheckoutModal = false;
+        $this->cart = [];
+        $this->selectedTabId = Tab::query()->where('status', TabStatus::Open->value)->latest('id')->value('id');
+
+        $this->redirect(route('cashier.receipts.show', $receipt), navigate: true);
+    }
+
+    // Backwards-compatible methods for Volt tests & fallback actions
     public function openWalkInModal(int $tableId): void
     {
         $table = BilliardTable::query()->findOrFail($tableId);
@@ -113,22 +212,9 @@ new class extends Component
 
     public function startWalkIn(TableSessionService $sessionService): void
     {
-        if ($this->walkInTableId === null) {
-            return;
+        if ($this->walkInTableId !== null) {
+            $this->startWalkInQuick($this->walkInTableId, $this->walkInCustomerName, $this->walkInNotes, $sessionService);
         }
-
-        $table = BilliardTable::query()->findOrFail($this->walkInTableId);
-        $session = $sessionService->startSession(
-            table: $table,
-            staff: auth()->user(),
-            customerName: $this->walkInCustomerName,
-            notes: $this->walkInNotes !== '' ? $this->walkInNotes : null,
-        );
-
-        $this->selectedTabId = $session->tab?->id;
-        $this->cart = [];
-        $this->closeWalkInModal();
-        $this->flashBanner = "Started live timer on {$table->name} ({$session->customer_name}).";
     }
 
     public function checkInReservation(int $reservationId, int $tableId, TableSessionService $sessionService): void
@@ -164,18 +250,10 @@ new class extends Component
     public function confirmTransfer(TableSessionService $sessionService): void
     {
         if ($this->transferSessionId === null || $this->transferDestinationTableId === null) {
-            throw ValidationException::withMessages([
-                'destination_table_id' => 'Select a vacant destination table.',
-            ]);
+            throw ValidationException::withMessages(['destination_table_id' => 'Select a vacant destination table.']);
         }
 
-        $session = TableSession::query()->findOrFail($this->transferSessionId);
-        $destination = BilliardTable::query()->findOrFail($this->transferDestinationTableId);
-
-        $updated = $sessionService->transferTable($session, $destination, auth()->user());
-        $this->selectedTabId = $updated->tab?->id ?? $this->selectedTabId;
-        $this->closeTransferModal();
-        $this->flashBanner = "Transferred {$updated->customer_name} to {$destination->name} (new segment opened).";
+        $this->confirmTransferQuick($this->transferSessionId, $this->transferDestinationTableId, $sessionService);
     }
 
     public function stopTimer(int $sessionId, TableSessionService $sessionService): void
@@ -195,12 +273,7 @@ new class extends Component
 
     public function createCounterTab(PosOrderService $posService): void
     {
-        $tab = $posService->openCounterTab($this->counterCustomerName, auth()->user());
-        $this->selectedTabId = $tab->id;
-        $this->cart = [];
-        $this->showCounterTabModal = false;
-        $this->counterCustomerName = '';
-        $this->flashBanner = "Opened Counter Tab {$tab->code} ({$tab->customer_name}).";
+        $this->createCounterTabQuick($this->counterCustomerName, $posService);
     }
 
     public function addToCart(int $menuItemId): void
@@ -211,9 +284,7 @@ new class extends Component
             $firstTab = Tab::query()->where('status', TabStatus::Open->value)->latest('id')->first();
             if ($firstTab === null) {
                 $this->showCounterTabModal = true;
-                throw ValidationException::withMessages([
-                    'cart' => 'Start a table timer or open a Counter Tab first before adding F&B items.',
-                ]);
+                throw ValidationException::withMessages(['cart' => 'Start a table timer or open a Counter Tab first.']);
             }
             $this->selectedTabId = $firstTab->id;
         }
@@ -221,18 +292,14 @@ new class extends Component
         $menuItem = MenuItem::query()->with('menuIngredients.inventoryItem')->findOrFail($menuItemId);
 
         if ($menuItem->isSoldOut()) {
-            throw ValidationException::withMessages([
-                'cart' => "{$menuItem->name} is currently Sold Out.",
-            ]);
+            throw ValidationException::withMessages(['cart' => "{$menuItem->name} is currently Sold Out."]);
         }
 
         $currentQty = $this->cart[$menuItemId]['quantity'] ?? 0;
         $maxServings = $menuItem->availableServings();
 
         if ($maxServings !== null && ($currentQty + 1) > $maxServings) {
-            throw ValidationException::withMessages([
-                'cart' => "Only {$maxServings} serving(s) of {$menuItem->name} available in stock.",
-            ]);
+            throw ValidationException::withMessages(['cart' => "Only {$maxServings} serving(s) available."]);
         }
 
         $this->cart[$menuItemId] = [
@@ -251,12 +318,10 @@ new class extends Component
         if (! isset($this->cart[$menuItemId])) {
             return;
         }
-
-        $next = $this->cart[$menuItemId]['quantity'] - 1;
-        if ($next <= 0) {
+        if ($this->cart[$menuItemId]['quantity'] <= 1) {
             unset($this->cart[$menuItemId]);
         } else {
-            $this->cart[$menuItemId]['quantity'] = $next;
+            $this->cart[$menuItemId]['quantity']--;
         }
     }
 
@@ -268,24 +333,11 @@ new class extends Component
 
     public function confirmDraftRound(PosOrderService $posService): void
     {
-        if ($this->selectedTabId === null) {
-            throw ValidationException::withMessages(['cart' => 'Select or open a tab first.']);
+        $quantities = [];
+        foreach ($this->cart as $id => $entry) {
+            $quantities[$id] = $entry['quantity'];
         }
-
-        $tab = Tab::query()->findOrFail($this->selectedTabId);
-        $lines = [];
-
-        foreach ($this->cart as $menuItemId => $entry) {
-            $lines[] = [
-                'menu_item_id' => (int) $menuItemId,
-                'quantity' => (int) $entry['quantity'],
-                'notes' => $entry['notes'] ?? null,
-            ];
-        }
-
-        $order = $posService->confirmRound($tab, $lines, auth()->user());
-        $this->cart = [];
-        $this->flashBanner = "Confirmed Round #{$order->round_no} on {$tab->customer_name} (stock deducted).";
+        $this->submitDraftRound($quantities, $posService);
     }
 
     public function promptVoidOrder(int $orderId): void
@@ -303,15 +355,9 @@ new class extends Component
 
     public function confirmVoidOrder(PosOrderService $posService): void
     {
-        if ($this->voidingOrderId === null) {
-            return;
+        if ($this->voidingOrderId !== null) {
+            $this->confirmVoidQuick($this->voidingOrderId, $this->voidReason, $posService);
         }
-
-        $order = Order::query()->with('tab')->findOrFail($this->voidingOrderId);
-        $posService->voidOrder($order, auth()->user(), $this->voidReason);
-        $roundNo = $order->round_no;
-        $this->cancelVoidPrompt();
-        $this->flashBanner = "Voided Round #{$roundNo} and restored ingredient stock.";
     }
 
     public function openCheckoutForTab(int $tabId, BillingService $billingService): void
@@ -335,26 +381,15 @@ new class extends Component
 
     public function completeCheckout(BillingService $billingService): void
     {
-        if ($this->selectedTabId === null) {
-            return;
+        if ($this->selectedTabId !== null) {
+            $this->completeCheckoutQuick(
+                $this->selectedTabId,
+                $this->paymentMethod,
+                (float) $this->amountTendered,
+                $this->paymentReference,
+                $billingService,
+            );
         }
-
-        $tab = Tab::query()->findOrFail($this->selectedTabId);
-        $method = PaymentMethod::from($this->paymentMethod);
-
-        $receipt = $billingService->checkout(
-            tab: $tab,
-            paymentMethod: $method,
-            amountTendered: (float) $this->amountTendered,
-            paymentReference: $this->paymentReference,
-            cashier: auth()->user(),
-        );
-
-        $this->showCheckoutModal = false;
-        $this->cart = [];
-        $this->selectedTabId = Tab::query()->where('status', TabStatus::Open->value)->latest('id')->value('id');
-
-        $this->redirect(route('cashier.receipts.show', $receipt), navigate: true);
     }
 
     /**
@@ -362,24 +397,54 @@ new class extends Component
      */
     public function with(TableMatrixService $matrixService, BillingService $billingService): array
     {
-        $matrixService->releaseExpiredHolds();
+        $matrixService->releaseExpiredHoldsThrottled();
         $shiftDate = Shift::today();
         $currentSlotHour = $matrixService->currentSlotHour();
 
-        $tables = BilliardTable::query()
+        // Cached static metadata (eliminates 2 network round-trips per render)
+        $tables = Cache::remember('hub97:active_tables', 30, fn () => BilliardTable::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
-            ->with(['activeSegment.session.segments.table', 'activeSegment.session.tab.orders.items', 'activeSegment.session.reservation'])
+            ->get()
+        );
+        $tablesById = $tables->keyBy('id');
+
+        $categories = Cache::remember('hub97:menu_categories', 120, fn () => MenuCategory::query()
+            ->orderBy('sort_order')
+            ->get()
+        );
+        $categoriesById = $categories->keyBy('id');
+
+        // Single eager-loaded Open Tabs query — derives active table sessions & stopped sessions in memory!
+        $openTabs = Tab::query()
+            ->where('status', TabStatus::Open->value)
+            ->with(['tableSession.segments', 'tableSession.reservation', 'orders.items'])
+            ->orderByRaw("CASE WHEN type = 'table' THEN 0 ELSE 1 END")
+            ->latest('id')
             ->get();
 
-        // Check stopped-unbilled sessions so Cashier never loses track of them
-        $stoppedSessions = TableSession::query()
-            ->where('status', SessionStatus::Stopped->value)
-            ->with(['segments.table', 'tab.orders.items', 'reservation'])
-            ->latest('ended_at')
-            ->get();
+        $activeByTableId = [];
+        $stoppedSessions = collect();
 
-        // Reservations for current slot hour (for 1-click check-in badge on vacant tables)
+        foreach ($openTabs as $tab) {
+            $session = $tab->tableSession;
+            if ($session !== null) {
+                $session->setRelation('tab', $tab);
+                foreach ($session->segments as $seg) {
+                    $seg->setRelation('table', $tablesById->get($seg->billiard_table_id));
+                    if ($seg->ended_at === null && $session->status === SessionStatus::Active) {
+                        $activeByTableId[$seg->billiard_table_id] = [
+                            'segment' => $seg,
+                            'session' => $session,
+                        ];
+                    }
+                }
+                if ($session->status === SessionStatus::Stopped) {
+                    $stoppedSessions->push($session);
+                }
+            }
+        }
+
         $currentSlotReservations = $currentSlotHour === null
             ? collect()
             : ReservationSlot::query()
@@ -390,29 +455,13 @@ new class extends Component
                 ->get()
                 ->keyBy('billiard_table_id');
 
-        $categories = MenuCategory::query()->orderBy('sort_order')->get();
-
         $menuItems = MenuItem::query()
-            ->with(['category', 'menuIngredients.inventoryItem'])
+            ->with(['menuIngredients.inventoryItem'])
             ->where('is_active', true)
-            ->when($this->selectedCategoryId !== null, fn ($q) => $q->where('menu_category_id', $this->selectedCategoryId))
-            ->when(trim($this->menuSearch) !== '', function ($q) {
-                $term = '%'.trim($this->menuSearch).'%';
-                $q->where(function ($sub) use ($term) {
-                    $sub->where('name', 'like', $term)
-                        ->orWhere('description', 'like', $term);
-                });
-            })
             ->orderBy('menu_category_id')
             ->orderBy('sort_order')
-            ->get();
-
-        $openTabs = Tab::query()
-            ->where('status', TabStatus::Open->value)
-            ->with(['tableSession.segments.table', 'tableSession.reservation', 'orders.items'])
-            ->orderByRaw("CASE WHEN type = 'table' THEN 0 ELSE 1 END")
-            ->latest('id')
-            ->get();
+            ->get()
+            ->each(fn (MenuItem $item) => $item->setRelation('category', $categoriesById->get($item->menu_category_id)));
 
         $selectedTab = $this->selectedTabId
             ? $openTabs->firstWhere('id', $this->selectedTabId)
@@ -422,55 +471,144 @@ new class extends Component
             $this->selectedTabId = $selectedTab->id;
         }
 
-        $cartItems = [];
-        $cartSubtotal = 0.0;
-        if ($this->cart !== []) {
-            $cartLookup = MenuItem::query()->whereIn('id', array_keys($this->cart))->get()->keyBy('id');
-            foreach ($this->cart as $itemId => $entry) {
-                $mi = $cartLookup->get($itemId);
-                if ($mi !== null) {
-                    $lineTotal = round((float) $mi->price * $entry['quantity'], 2);
-                    $cartSubtotal += $lineTotal;
-                    $cartItems[] = [
-                        'id' => $mi->id,
-                        'name' => $mi->name,
-                        'unit_price' => (float) $mi->price,
-                        'quantity' => $entry['quantity'],
-                        'line_total' => $lineTotal,
-                        'notes' => $entry['notes'] ?? '',
-                    ];
-                }
-            }
-        }
-
         $billingPreview = $selectedTab ? $billingService->preview($selectedTab) : null;
+        $vacantTables = $tables->filter(fn (BilliardTable $t) => ! isset($activeByTableId[$t->id]))->values();
 
-        $vacantTables = $tables->filter(fn (BilliardTable $t) => $t->activeSegment === null)->values();
+        // Compact catalog map for instant 0ms client-side cart & filtering
+        $catalogJs = [];
+        foreach ($menuItems as $mi) {
+            $catalogJs[$mi->id] = [
+                'id' => $mi->id,
+                'name' => $mi->name,
+                'price' => (float) $mi->price,
+                'catId' => $mi->menu_category_id,
+                'search' => strtolower($mi->name.' '.($mi->description ?? '').' '.($mi->category?->name ?? '')),
+                'soldOut' => $mi->isSoldOut(),
+                'max' => $mi->availableServings(),
+            ];
+        }
 
         return [
             'shiftDate' => $shiftDate,
-            'currentSlotHour' => $currentSlotHour,
             'tables' => $tables,
+            'activeByTableId' => $activeByTableId,
             'vacantTables' => $vacantTables,
             'stoppedSessions' => $stoppedSessions,
             'currentSlotReservations' => $currentSlotReservations,
             'categories' => $categories,
             'menuItems' => $menuItems,
+            'catalogJs' => $catalogJs,
             'openTabs' => $openTabs,
             'selectedTab' => $selectedTab,
-            'cartItems' => $cartItems,
-            'cartSubtotal' => round($cartSubtotal, 2),
             'billingPreview' => $billingPreview,
         ];
     }
 }; ?>
 
 <div
-    wire:poll.5s
+    wire:poll.15s.visible
+    x-on:round-confirmed.window="draftCart = {}; cartNotice = ''"
+    x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
+        activeCat: null,
+        searchQuery: '',
+        catalog: @js($catalogJs),
+        hasOpenTab: @js($selectedTab !== null),
+        draftCart: {},
+        cartNotice: '',
+
+        // Instant 0ms modals
+        walkInModal: false,
+        walkInTableId: null,
+        walkInTableName: '',
+        walkInGuest: '',
+        walkInNote: '',
+
+        transferModal: false,
+        transferSessionId: null,
+        transferDestId: null,
+
+        counterModal: @entangle('showCounterTabModal'),
+        counterName: '',
+
+        voidOrderId: null,
+        voidReasonText: '',
+
+        checkoutModal: @entangle('showCheckoutModal'),
+        payMethod: 'cash',
+        tenderedAmt: '{{ $billingPreview ? number_format($billingPreview['total_due'], 2, '.', '') : '0.00' }}',
+        payRef: '',
+
         init() {
             setInterval(() => { this.nowUnix = Math.floor(Date.now() / 1000) }, 1000);
+        },
+        matchesFilter(itemId) {
+            const item = this.catalog[itemId];
+            if (!item) return true;
+            if (this.activeCat !== null && item.catId !== this.activeCat) return false;
+            if (this.searchQuery.trim() !== '' && !item.search.includes(this.searchQuery.trim().toLowerCase())) return false;
+            return true;
+        },
+        tapItem(itemId) {
+            this.cartNotice = '';
+            if (!{{ $selectedTab ? 'true' : 'false' }}) {
+                this.counterModal = true;
+                this.cartNotice = 'Start a Walk-In table timer or open a Counter Tab first.';
+                return;
+            }
+            const item = this.catalog[itemId];
+            if (!item || item.soldOut) return;
+            const current = this.draftCart[itemId] || 0;
+            if (item.max !== null && (current + 1) > item.max) {
+                this.cartNotice = `Only ${item.max} serving(s) of ${item.name} available in stock.`;
+                return;
+            }
+            this.draftCart[itemId] = current + 1;
+        },
+        decItem(itemId) {
+            this.cartNotice = '';
+            const current = this.draftCart[itemId] || 0;
+            if (current <= 1) {
+                delete this.draftCart[itemId];
+            } else {
+                this.draftCart[itemId] = current - 1;
+            }
+        },
+        draftLines() {
+            return Object.entries(this.draftCart)
+                .filter(([id, qty]) => qty > 0 && this.catalog[id])
+                .map(([id, qty]) => ({
+                    id: Number(id),
+                    name: this.catalog[id].name,
+                    price: this.catalog[id].price,
+                    qty: qty,
+                    total: Math.round(this.catalog[id].price * qty * 100) / 100,
+                }));
+        },
+        draftSubtotal() {
+            return this.draftLines().reduce((sum, l) => sum + l.total, 0);
+        },
+        openWalkIn(tableId, tableName) {
+            this.walkInTableId = tableId;
+            this.walkInTableName = tableName;
+            this.walkInGuest = `${tableName} Guest`;
+            this.walkInNote = '';
+            this.walkInModal = true;
+        },
+        openTransfer(sessionId) {
+            this.transferSessionId = sessionId;
+            this.transferDestId = {{ $vacantTables->first()?->id ?? 'null' }};
+            this.transferModal = true;
+        },
+        openCheckoutInstant(totalDue) {
+            this.payMethod = 'cash';
+            this.tenderedAmt = Number(totalDue).toFixed(2);
+            this.payRef = '';
+            this.checkoutModal = true;
+        },
+        formatPeso(val) {
+            return '₱' + Number(val || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         },
         formatDuration(startUnix) {
             const diff = Math.max(0, this.nowUnix - startUnix);
@@ -483,10 +621,10 @@ new class extends Component
             const diff = Math.max(0, this.nowUnix - startUnix);
             const mins = diff === 0 ? 0 : Math.ceil(diff / 60);
             const segAmt = Math.round(mins * (hourlyRate / 60) * 100) / 100;
-            const total = (closedAmount + segAmt).toFixed(2);
-            return '₱' + Number(total).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return this.formatPeso(closedAmount + segAmt);
         }
     }"
+    x-effect="catalog = @js($catalogJs)"
     class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
 >
     @if ($flashBanner)
@@ -495,7 +633,7 @@ new class extends Component
                 <span class="inline-block h-2.5 w-2.5 rounded-full bg-selected"></span>
                 <span class="font-medium">{{ $flashBanner }}</span>
             </div>
-            <button type="button" wire:click="$set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
+            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
         </div>
     @endif
 
@@ -512,18 +650,17 @@ new class extends Component
                     Per-minute prorating (`minutes × rate / 60`) · Zero segment erasures on table transfer
                 </p>
             </div>
-            <div class="flex items-center gap-2">
-                <a href="{{ route('cashier.matrix') }}" wire:navigate class="inline-flex items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal shadow-sm transition hover:border-pine hover:text-forest">
-                    View Full 3 PM – 1 AM Matrix & Queue →
-                </a>
-            </div>
+            <a href="{{ route('cashier.matrix') }}" wire:navigate.hover class="inline-flex items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal shadow-sm transition hover:border-pine hover:text-forest">
+                View Full 3 PM – 1 AM Matrix & Queue →
+            </a>
         </div>
 
         <div class="mt-3.5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
             @foreach ($tables as $table)
                 @php
-                    $activeSeg = $table->activeSegment;
-                    $activeSession = $activeSeg?->session;
+                    $activePair = $activeByTableId[$table->id] ?? null;
+                    $activeSeg = $activePair['segment'] ?? null;
+                    $activeSession = $activePair['session'] ?? null;
                     $slotRes = $currentSlotReservations->get($table->id)?->reservation;
                     $closedSegsTotal = 0.0;
                     if ($activeSession) {
@@ -637,7 +774,7 @@ new class extends Component
 
                                 <button
                                     type="button"
-                                    wire:click="openTransferModal({{ $activeSession->id }})"
+                                    @click="openTransfer({{ $activeSession->id }})"
                                     class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal transition hover:border-pine hover:text-forest"
                                 >
                                     Transfer
@@ -648,26 +785,39 @@ new class extends Component
                                 <button
                                     type="button"
                                     wire:click="stopTimer({{ $activeSession->id }})"
-                                    class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal/80 transition hover:border-amber hover:bg-amber/15"
+                                    wire:loading.attr="disabled"
+                                    class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal/80 transition hover:border-amber hover:bg-amber/15 disabled:opacity-50"
                                 >
-                                    Stop Timer
+                                    <span wire:loading.remove wire:target="stopTimer({{ $activeSession->id }})">Stop Timer</span>
+                                    <span wire:loading wire:target="stopTimer({{ $activeSession->id }})">Stopping…</span>
                                 </button>
 
                                 @if ($activeSession->tab)
-                                    <button
-                                        type="button"
-                                        wire:click="openCheckoutForTab({{ $activeSession->tab->id }})"
-                                        class="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-forest"
-                                    >
-                                        Checkout
-                                    </button>
+                                    @if ($selectedTab?->id === $activeSession->tab->id && $billingPreview)
+                                        <button
+                                            type="button"
+                                            @click="openCheckoutInstant({{ $billingPreview['total_due'] }})"
+                                            class="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-forest"
+                                        >
+                                            Checkout
+                                        </button>
+                                    @else
+                                        <button
+                                            type="button"
+                                            wire:click="openCheckoutForTab({{ $activeSession->tab->id }})"
+                                            class="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-forest"
+                                        >
+                                            Checkout
+                                        </button>
+                                    @endif
                                 @endif
                             </div>
                         @elseif ($slotRes && $slotRes->status === ReservationStatus::Confirmed && $slotRes->session === null)
                             <button
                                 type="button"
                                 wire:click="checkInReservation({{ $slotRes->id }}, {{ $table->id }})"
-                                class="w-full rounded-lg bg-forest px-3 py-2 text-xs font-medium text-white transition hover:bg-pine"
+                                wire:loading.attr="disabled"
+                                class="w-full rounded-lg bg-forest px-3 py-2 text-xs font-medium text-white transition hover:bg-pine disabled:opacity-50"
                             >
                                 Check In & Start Timer
                             </button>
@@ -678,7 +828,7 @@ new class extends Component
                         @else
                             <button
                                 type="button"
-                                wire:click="openWalkInModal({{ $table->id }})"
+                                @click="openWalkIn({{ $table->id }}, '{{ addslashes($table->name) }}')"
                                 class="w-full rounded-lg bg-forest px-3 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-pine"
                             >
                                 + Start Walk-In
@@ -720,7 +870,7 @@ new class extends Component
 
     <!-- SECTION 2: SPLIT-SCREEN F&B POS + UNIFIED OPEN TAB -->
     <section class="mt-8 grid items-start gap-6 lg:grid-cols-12">
-        <!-- LEFT: MENU & LIVE STOCK AVAILABILITY -->
+        <!-- LEFT: MENU & LIVE STOCK AVAILABILITY (0ms instant category & search filtering) -->
         <div class="lg:col-span-7">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -732,40 +882,36 @@ new class extends Component
                     <div class="w-full sm:w-60">
                         <input
                             type="search"
-                            wire:model.live.debounce.200ms="menuSearch"
+                            x-model="searchQuery"
                             placeholder="Search menu..."
                             class="w-full rounded-lg border-sage bg-white px-3 py-1.5 text-sm text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
                         >
                     </div>
                 </div>
 
-                <!-- Category Filter Pills -->
+                <!-- Instant 0ms Category Filter Pills -->
                 <div class="mt-3.5 flex gap-1.5 overflow-x-auto pb-1">
                     <button
                         type="button"
-                        wire:click="selectCategory(null)"
-                        @class([
-                            'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                            'bg-forest text-white shadow-sm' => $selectedCategoryId === null,
-                            'border border-sage bg-white text-charcoal/80 hover:border-pine' => $selectedCategoryId !== null,
-                        ])
+                        @click="activeCat = null"
+                        :class="activeCat === null ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                        class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
                         All Items
                     </button>
                     @foreach ($categories as $category)
                         <button
                             type="button"
-                            wire:click="selectCategory({{ $category->id }})"
-                            @class([
-                                'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                                'bg-forest text-white shadow-sm' => $selectedCategoryId === $category->id,
-                                'border border-sage bg-white text-charcoal/80 hover:border-pine' => $selectedCategoryId !== $category->id,
-                            ])
+                            @click="activeCat = {{ $category->id }}"
+                            :class="activeCat === {{ $category->id }} ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                            class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                         >
                             {{ $category->name }}
                         </button>
                     @endforeach
                 </div>
+
+                <div x-cloak x-show="cartNotice !== ''" x-text="cartNotice" class="mt-3 rounded-lg border border-amber bg-amber/20 px-3.5 py-2 text-xs font-medium text-charcoal"></div>
 
                 @error('cart')
                     <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
@@ -775,21 +921,21 @@ new class extends Component
 
                 <!-- Menu Grid -->
                 <div class="mt-4 grid gap-3 sm:grid-cols-2">
-                    @forelse ($menuItems as $item)
+                    @foreach ($menuItems as $item)
                         @php
                             $soldOut = $item->isSoldOut();
                             $servings = $item->availableServings();
                             $isBar = $item->category->station === Station::Bar;
-                            $inCartQty = $cart[$item->id]['quantity'] ?? 0;
                             $depletedNames = $soldOut ? $item->depletedIngredientNames() : [];
                         @endphp
 
                         <button
                             type="button"
-                            wire:click="addToCart({{ $item->id }})"
+                            x-show="matchesFilter({{ $item->id }})"
+                            @click="tapItem({{ $item->id }})"
                             @disabled($soldOut)
                             @class([
-                                'group relative flex flex-col justify-between rounded-lg border p-3.5 text-left transition',
+                                'group relative flex flex-col justify-between rounded-lg border p-3.5 text-left transition active:scale-[0.99]',
                                 'border-sage bg-white shadow-sm hover:border-forest' => ! $soldOut,
                                 'cursor-not-allowed border-sage/70 bg-canvas/60 opacity-65' => $soldOut,
                             ])
@@ -811,11 +957,12 @@ new class extends Component
                                 </span>
 
                                 <div class="flex items-center gap-1.5">
-                                    @if ($inCartQty > 0)
-                                        <span class="rounded bg-forest px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white">
-                                            {{ $inCartQty }} in round
-                                        </span>
-                                    @endif
+                                    <span
+                                        x-cloak
+                                        x-show="(draftCart[{{ $item->id }}] || 0) > 0"
+                                        x-text="(draftCart[{{ $item->id }}] || 0) + ' in round'"
+                                        class="rounded bg-forest px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white"
+                                    ></span>
 
                                     @if ($soldOut)
                                         <span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800" title="{{ implode(', ', $depletedNames) }}">
@@ -844,11 +991,7 @@ new class extends Component
                                 </div>
                             @endif
                         </button>
-                    @empty
-                        <div class="col-span-full rounded-lg border border-sage bg-white p-8 text-center text-sm text-charcoal/55">
-                            No menu items match your filter.
-                        </div>
-                    @endforelse
+                    @endforeach
                 </div>
             </div>
         </div>
@@ -863,20 +1006,19 @@ new class extends Component
                     </div>
                     <button
                         type="button"
-                        wire:click="openCounterModal"
+                        @click="counterName = ''; counterModal = true"
                         class="rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-forest shadow-sm transition hover:border-pine"
                     >
                         + Counter Tab
                     </button>
                 </div>
 
-                <!-- Open Tab Selector -->
                 @if ($openTabs->isNotEmpty())
                     <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
                         @foreach ($openTabs as $tabItem)
                             <button
                                 type="button"
-                                wire:click="selectTab({{ $tabItem->id }})"
+                                @click="draftCart = {}; $wire.selectTab({{ $tabItem->id }})"
                                 @class([
                                     'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
                                     'bg-forest text-white shadow-sm' => $selectedTab?->id === $tabItem->id,
@@ -892,7 +1034,6 @@ new class extends Component
 
                 @if ($selectedTab && $billingPreview)
                     <div class="mt-4 space-y-4">
-                        <!-- Tab Header Card -->
                         <div class="rounded-lg border border-sage bg-white p-3.5 shadow-sm">
                             <div class="flex items-start justify-between gap-2">
                                 <div>
@@ -914,7 +1055,7 @@ new class extends Component
                                             <span>
                                                 Seg {{ $segIdx + 1 }}: {{ $seg->table?->name }}
                                                 @if ($seg->ended_at === null)
-                                                    <span class="text-selected font-medium">(live)</span>
+                                                    <span class="font-medium text-selected">(live)</span>
                                                 @else
                                                     ({{ $seg->minutes }}m)
                                                 @endif
@@ -926,53 +1067,62 @@ new class extends Component
                             @endif
                         </div>
 
-                        <!-- Draft Round Builder -->
+                        <!-- Instant 0ms Draft Round Builder -->
                         <div class="rounded-lg border border-sage bg-white p-3.5 shadow-sm">
                             <div class="flex items-center justify-between">
                                 <span class="text-xs font-semibold uppercase tracking-wide text-forest">New Order Round (Draft)</span>
-                                @if ($cartItems !== [])
-                                    <button type="button" wire:click="clearCart" class="text-xs text-charcoal/50 hover:text-red-700">Clear</button>
-                                @endif
+                                <button
+                                    type="button"
+                                    x-cloak
+                                    x-show="draftLines().length > 0"
+                                    @click="draftCart = {}; cartNotice = ''"
+                                    class="text-xs text-charcoal/50 hover:text-red-700"
+                                >Clear</button>
                             </div>
 
-                            @if ($cartItems === [])
-                                <p class="mt-2.5 text-xs text-charcoal/50">Tap any available dish or drink on the left to build a round.</p>
-                            @else
+                            <p x-show="draftLines().length === 0" class="mt-2.5 text-xs text-charcoal/50">
+                                Tap any available dish or drink on the left to build a round instantaneously.
+                            </p>
+
+                            <div x-cloak x-show="draftLines().length > 0">
                                 <div class="mt-3 divide-y divide-sage">
-                                    @foreach ($cartItems as $line)
-                                        <div class="py-2.5 first:pt-0 last:pb-0">
+                                    <template x-for="line in draftLines()" :key="line.id">
+                                        <div class="py-2 first:pt-0 last:pb-0">
                                             <div class="flex items-center justify-between gap-2">
                                                 <div class="min-w-0">
-                                                    <div class="truncate text-xs font-semibold text-charcoal">{{ $line['name'] }}</div>
-                                                    <div class="text-[11px] tabular-nums text-charcoal/55">₱{{ number_format($line['unit_price'], 2) }} each</div>
+                                                    <div class="truncate text-xs font-semibold text-charcoal" x-text="line.name"></div>
+                                                    <div class="text-[11px] tabular-nums text-charcoal/55" x-text="formatPeso(line.price) + ' each'"></div>
                                                 </div>
 
                                                 <div class="flex items-center gap-2">
                                                     <div class="inline-flex items-center rounded-lg border border-sage bg-canvas">
-                                                        <button type="button" wire:click="decrementCartItem({{ $line['id'] }})" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
-                                                        <span class="px-2 text-xs font-semibold tabular-nums">{{ $line['quantity'] }}</span>
-                                                        <button type="button" wire:click="incrementCartItem({{ $line['id'] }})" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
+                                                        <button type="button" @click="decItem(line.id)" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
+                                                        <span class="px-2 text-xs font-semibold tabular-nums" x-text="line.qty"></span>
+                                                        <button type="button" @click="tapItem(line.id)" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
                                                     </div>
-                                                    <span class="w-16 text-right text-xs font-semibold tabular-nums text-charcoal">₱{{ number_format($line['line_total'], 2) }}</span>
+                                                    <span class="w-16 text-right text-xs font-semibold tabular-nums text-charcoal" x-text="formatPeso(line.total)"></span>
                                                 </div>
                                             </div>
                                         </div>
-                                    @endforeach
+                                    </template>
                                 </div>
 
                                 <div class="mt-3 flex items-center justify-between border-t border-sage pt-3">
                                     <span class="text-xs font-medium text-charcoal/70">Draft Round Subtotal</span>
-                                    <span class="text-sm font-semibold tabular-nums text-forest">₱{{ number_format($cartSubtotal, 2) }}</span>
+                                    <span class="text-sm font-semibold tabular-nums text-forest" x-text="formatPeso(draftSubtotal())"></span>
                                 </div>
 
                                 <button
                                     type="button"
-                                    wire:click="confirmDraftRound"
-                                    class="mt-3 w-full rounded-lg bg-forest px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-pine"
+                                    @click="$wire.submitDraftRound(draftCart)"
+                                    wire:loading.attr="disabled"
+                                    wire:target="submitDraftRound"
+                                    class="mt-3 w-full rounded-lg bg-forest px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-pine disabled:opacity-55"
                                 >
-                                    Confirm Round & Deduct Stock
+                                    <span wire:loading.remove wire:target="submitDraftRound">Confirm Round & Deduct Stock</span>
+                                    <span wire:loading wire:target="submitDraftRound">Confirming & deducting stock…</span>
                                 </button>
-                            @endif
+                            </div>
                         </div>
 
                         <!-- Confirmed Rounds History -->
@@ -1000,7 +1150,7 @@ new class extends Component
                                                 @else
                                                     <button
                                                         type="button"
-                                                        wire:click="promptVoidOrder({{ $order->id }})"
+                                                        @click="voidOrderId = {{ $order->id }}; voidReasonText = ''"
                                                         class="text-[11px] font-medium text-red-700 hover:underline"
                                                     >
                                                         Void Round
@@ -1014,7 +1164,7 @@ new class extends Component
                                                         <span>
                                                             {{ $oi->quantity }}× {{ $oi->name }}
                                                             @if ($oi->kitchen_status)
-                                                                <span class="ml-1 rounded bg-white px-1.5 py-0.5 text-[10px] text-charcoal/65 border border-sage">
+                                                                <span class="ml-1 rounded border border-sage bg-white px-1.5 py-0.5 text-[10px] text-charcoal/65">
                                                                     {{ $oi->kitchen_status->label() }}
                                                                 </span>
                                                             @endif
@@ -1028,30 +1178,33 @@ new class extends Component
                                                 <div class="mt-1 text-[11px] text-red-700">Reason: {{ $order->void_reason }}</div>
                                             @endif
 
-                                            @if ($voidingOrderId === $order->id)
-                                                <div class="mt-2.5 space-y-2 border-t border-sage pt-2">
-                                                    <input
-                                                        type="text"
-                                                        wire:model="voidReason"
-                                                        placeholder="Reason for voiding (restores stock)..."
-                                                        class="w-full rounded-lg border-sage bg-white px-2.5 py-1.5 text-xs"
-                                                    >
-                                                    @error('void_reason')
-                                                        <div class="text-[11px] text-red-700">{{ $message }}</div>
-                                                    @enderror
-                                                    <div class="flex justify-end gap-1.5">
-                                                        <button type="button" wire:click="cancelVoidPrompt" class="rounded-md border border-sage bg-white px-2.5 py-1 text-xs">Cancel</button>
-                                                        <button type="button" wire:click="confirmVoidOrder" class="rounded-md bg-red-700 px-2.5 py-1 text-xs font-medium text-white">Confirm Void</button>
-                                                    </div>
+                                            <div x-cloak x-show="voidOrderId === {{ $order->id }}" class="mt-2.5 space-y-2 border-t border-sage pt-2">
+                                                <input
+                                                    type="text"
+                                                    x-model="voidReasonText"
+                                                    placeholder="Reason for voiding (restores stock)..."
+                                                    class="w-full rounded-lg border-sage bg-white px-2.5 py-1.5 text-xs"
+                                                >
+                                                @error('void_reason')
+                                                    <div class="text-[11px] text-red-700">{{ $message }}</div>
+                                                @enderror
+                                                <div class="flex justify-end gap-1.5">
+                                                    <button type="button" @click="voidOrderId = null" class="rounded-md border border-sage bg-white px-2.5 py-1 text-xs">Cancel</button>
+                                                    <button
+                                                        type="button"
+                                                        @click="$wire.confirmVoidQuick({{ $order->id }}, voidReasonText)"
+                                                        wire:loading.attr="disabled"
+                                                        class="rounded-md bg-red-700 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                                                    >Confirm Void</button>
                                                 </div>
-                                            @endif
+                                            </div>
                                         </div>
                                     @endforeach
                                 </div>
                             </div>
                         @endif
 
-                        <!-- Running Totals & Checkout Button -->
+                        <!-- Running Totals & Instant Checkout Trigger -->
                         <div class="rounded-lg border border-forest/25 bg-white p-4 shadow-sm">
                             <div class="space-y-1.5 text-xs">
                                 <div class="flex justify-between tabular-nums text-charcoal/75">
@@ -1063,7 +1216,7 @@ new class extends Component
                                     <span>₱{{ number_format($billingPreview['fnb_subtotal'], 2) }}</span>
                                 </div>
                                 @if ($billingPreview['prepayment_deduction'] > 0)
-                                    <div class="flex justify-between tabular-nums font-medium text-selected">
+                                    <div class="flex justify-between font-medium tabular-nums text-selected">
                                         <span>Less: Verified GCash Prepayment</span>
                                         <span>−₱{{ number_format($billingPreview['prepayment_deduction'], 2) }}</span>
                                     </div>
@@ -1076,7 +1229,7 @@ new class extends Component
 
                             <button
                                 type="button"
-                                wire:click="openCheckoutForTab({{ $selectedTab->id }})"
+                                @click="openCheckoutInstant({{ $billingPreview['total_due'] }})"
                                 class="mt-3.5 w-full rounded-lg bg-forest px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-pine"
                             >
                                 Checkout & Issue Official Receipt
@@ -1089,7 +1242,7 @@ new class extends Component
                         <p class="mt-1 text-xs text-charcoal/60">Start a Walk-In timer on any billiard table above, or open a standalone Counter Tab for dine-in/bar guests.</p>
                         <button
                             type="button"
-                            wire:click="openCounterModal"
+                            @click="counterName = ''; counterModal = true"
                             class="mt-4 inline-flex items-center rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white hover:bg-pine"
                         >
                             + Open Counter Tab
@@ -1100,106 +1253,109 @@ new class extends Component
         </div>
     </section>
 
-    <!-- MODAL 1: START WALK-IN TIMER -->
-    @if ($walkInTableId !== null)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
-            <div class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
-                <h3 class="text-base font-semibold text-forest">Start Walk-In Table Timer</h3>
-                <p class="mt-1 text-xs text-charcoal/60">Opens a live prorated timer and a linked Table Tab for F&B orders.</p>
+    <!-- MODAL 1: INSTANT START WALK-IN TIMER -->
+    <div x-cloak x-show="walkInModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+        <div @click.outside="walkInModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+            <h3 class="text-base font-semibold text-forest">Start Walk-In — <span x-text="walkInTableName"></span></h3>
+            <p class="mt-1 text-xs text-charcoal/60">Opens a live prorated timer and a linked Table Tab for F&B orders.</p>
 
-                <form wire:submit="startWalkIn" class="mt-4 space-y-4">
-                    <div>
-                        <x-input-label for="walkin_customer" value="Customer / Group Name" />
-                        <x-text-input id="walkin_customer" wire:model="walkInCustomerName" type="text" class="mt-1 block w-full text-sm" required autofocus />
-                    </div>
+            <form @submit.prevent="$wire.startWalkInQuick(walkInTableId, walkInGuest, walkInNote).then(() => { walkInModal = false })" class="mt-4 space-y-4">
+                <div>
+                    <x-input-label value="Customer / Group Name" />
+                    <x-text-input x-model="walkInGuest" type="text" class="mt-1 block w-full text-sm" required />
+                </div>
 
-                    <div>
-                        <x-input-label for="walkin_notes" value="Notes (optional)" />
-                        <x-text-input id="walkin_notes" wire:model="walkInNotes" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Cue rental, 4 players" />
-                    </div>
+                <div>
+                    <x-input-label value="Notes (optional)" />
+                    <x-text-input x-model="walkInNote" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Cue rental, 4 players" />
+                </div>
 
-                    <div class="flex justify-end gap-2 pt-2">
-                        <x-secondary-button wire:click="closeWalkInModal">Cancel</x-secondary-button>
-                        <x-primary-button>Start Timer</x-primary-button>
-                    </div>
-                </form>
-            </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <x-secondary-button @click="walkInModal = false">Cancel</x-secondary-button>
+                    <x-primary-button wire:loading.attr="disabled" wire:target="startWalkInQuick">
+                        <span wire:loading.remove wire:target="startWalkInQuick">Start Timer</span>
+                        <span wire:loading wire:target="startWalkInQuick">Starting…</span>
+                    </x-primary-button>
+                </div>
+            </form>
         </div>
-    @endif
+    </div>
 
-    <!-- MODAL 2: TRANSFER TABLE (SESSION SEGMENTS) -->
-    @if ($transferSessionId !== null)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
-            <div class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
-                <h3 class="text-base font-semibold text-forest">Transfer Active Table Session</h3>
-                <p class="mt-1 text-xs text-charcoal/60">
-                    Closes the current segment at its snapshotted rate and immediately opens a new segment on the destination table (zero erasures).
-                </p>
+    <!-- MODAL 2: INSTANT TRANSFER TABLE -->
+    <div x-cloak x-show="transferModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+        <div @click.outside="transferModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+            <h3 class="text-base font-semibold text-forest">Transfer Active Table Session</h3>
+            <p class="mt-1 text-xs text-charcoal/60">
+                Closes the current segment at its snapshotted rate and immediately opens a new segment on the destination table (zero erasures).
+            </p>
 
-                <form wire:submit="confirmTransfer" class="mt-4 space-y-4">
-                    <div>
-                        <x-input-label value="Select Vacant Destination Table" />
-                        <div class="mt-2 space-y-2">
-                            @forelse ($vacantTables as $vTable)
-                                <label class="flex cursor-pointer items-center justify-between rounded-lg border border-sage bg-white px-3.5 py-2.5 text-sm hover:border-pine">
-                                    <span class="flex items-center gap-2">
-                                        <input type="radio" wire:model="transferDestinationTableId" value="{{ $vTable->id }}" class="text-forest focus:ring-pine">
-                                        <span class="font-medium text-charcoal">{{ $vTable->name }}</span>
-                                        <span class="text-xs text-charcoal/60">({{ $vTable->type->label() }})</span>
-                                    </span>
-                                    <span class="text-xs font-semibold tabular-nums text-forest">₱{{ number_format((float) $vTable->hourly_rate, 2) }}/hr</span>
-                                </label>
-                            @empty
-                                <p class="rounded-lg border border-sage bg-surface p-3 text-xs text-charcoal/70">No vacant tables are currently available.</p>
-                            @endforelse
-                        </div>
-                        <x-input-error :messages="$errors->get('destination_table_id')" class="mt-2" />
+            <form @submit.prevent="$wire.confirmTransferQuick(transferSessionId, Number(transferDestId || 0)).then(() => { transferModal = false })" class="mt-4 space-y-4">
+                <div>
+                    <x-input-label value="Select Vacant Destination Table" />
+                    <div class="mt-2 space-y-2">
+                        @forelse ($vacantTables as $vTable)
+                            <label class="flex cursor-pointer items-center justify-between rounded-lg border border-sage bg-white px-3.5 py-2.5 text-sm hover:border-pine">
+                                <span class="flex items-center gap-2">
+                                    <input type="radio" x-model="transferDestId" value="{{ $vTable->id }}" class="text-forest focus:ring-pine">
+                                    <span class="font-medium text-charcoal">{{ $vTable->name }}</span>
+                                    <span class="text-xs text-charcoal/60">({{ $vTable->type->label() }})</span>
+                                </span>
+                                <span class="text-xs font-semibold tabular-nums text-forest">₱{{ number_format((float) $vTable->hourly_rate, 2) }}/hr</span>
+                            </label>
+                        @empty
+                            <p class="rounded-lg border border-sage bg-surface p-3 text-xs text-charcoal/70">No vacant tables are currently available.</p>
+                        @endforelse
                     </div>
+                    <x-input-error :messages="$errors->get('destination_table_id')" class="mt-2" />
+                </div>
 
-                    <div class="flex justify-end gap-2 pt-2">
-                        <x-secondary-button wire:click="closeTransferModal">Cancel</x-secondary-button>
-                        @if ($vacantTables->isNotEmpty())
-                            <x-primary-button>Confirm Transfer</x-primary-button>
-                        @endif
-                    </div>
-                </form>
-            </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <x-secondary-button @click="transferModal = false">Cancel</x-secondary-button>
+                    @if ($vacantTables->isNotEmpty())
+                        <x-primary-button wire:loading.attr="disabled" wire:target="confirmTransferQuick">
+                            <span wire:loading.remove wire:target="confirmTransferQuick">Confirm Transfer</span>
+                            <span wire:loading wire:target="confirmTransferQuick">Transferring…</span>
+                        </x-primary-button>
+                    @endif
+                </div>
+            </form>
         </div>
-    @endif
+    </div>
 
-    <!-- MODAL 3: NEW STANDALONE COUNTER TAB -->
-    @if ($showCounterTabModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
-            <div class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
-                <h3 class="text-base font-semibold text-forest">Open Standalone Counter Tab</h3>
-                <p class="mt-1 text-xs text-charcoal/60">For walk-in diners, coffee orders, or bar guests without a billiard table.</p>
+    <!-- MODAL 3: INSTANT COUNTER TAB -->
+    <div x-cloak x-show="counterModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+        <div @click.outside="counterModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+            <h3 class="text-base font-semibold text-forest">Open Standalone Counter Tab</h3>
+            <p class="mt-1 text-xs text-charcoal/60">For walk-in diners, coffee orders, or bar guests without a billiard table.</p>
 
-                <form wire:submit="createCounterTab" class="mt-4 space-y-4">
-                    <div>
-                        <x-input-label for="counter_name" value="Customer Name / Counter Label" />
-                        <x-text-input id="counter_name" wire:model="counterCustomerName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Counter #1 — Maria" required autofocus />
-                        <x-input-error :messages="$errors->get('customer_name')" class="mt-2" />
-                    </div>
+            <form @submit.prevent="$wire.createCounterTabQuick(counterName)" class="mt-4 space-y-4">
+                <div>
+                    <x-input-label value="Customer Name / Counter Label" />
+                    <x-text-input x-model="counterName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Counter #1 — Maria" required />
+                    <x-input-error :messages="$errors->get('customer_name')" class="mt-2" />
+                </div>
 
-                    <div class="flex justify-end gap-2 pt-2">
-                        <x-secondary-button wire:click="$set('showCounterTabModal', false)">Cancel</x-secondary-button>
-                        <x-primary-button>Open Tab</x-primary-button>
-                    </div>
-                </form>
-            </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <x-secondary-button @click="counterModal = false">Cancel</x-secondary-button>
+                    <x-primary-button wire:loading.attr="disabled" wire:target="createCounterTabQuick">
+                        <span wire:loading.remove wire:target="createCounterTabQuick">Open Tab</span>
+                        <span wire:loading wire:target="createCounterTabQuick">Opening…</span>
+                    </x-primary-button>
+                </div>
+            </form>
         </div>
-    @endif
+    </div>
 
-    <!-- MODAL 4: COMBINED CHECKOUT & OFFICIAL RECEIPT -->
-    @if ($showCheckoutModal && $selectedTab && $billingPreview)
-        <div class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4">
-            <div class="my-8 w-full max-w-lg rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+    <!-- MODAL 4: INSTANT COMBINED CHECKOUT & OFFICIAL RECEIPT -->
+    @if ($selectedTab && $billingPreview)
+        <div x-cloak x-show="checkoutModal" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4">
+            <div @click.outside="checkoutModal = false" class="my-8 w-full max-w-lg rounded-lg border border-sage bg-canvas p-6 shadow-sm">
                 <div class="flex items-start justify-between">
                     <div>
                         <h3 class="text-lg font-semibold text-forest">Combined Checkout — {{ $selectedTab->customer_name }}</h3>
                         <p class="text-xs text-charcoal/60">{{ $selectedTab->code }} · Stops any active timer and issues Official Receipt</p>
                     </div>
-                    <button type="button" wire:click="$set('showCheckoutModal', false)" class="text-sm text-charcoal/50 hover:text-charcoal">✕</button>
+                    <button type="button" @click="checkoutModal = false" class="text-sm text-charcoal/50 hover:text-charcoal">✕</button>
                 </div>
 
                 @error('tab')
@@ -1234,19 +1390,16 @@ new class extends Component
                     <span class="text-xl font-bold tabular-nums text-forest">₱{{ number_format($billingPreview['total_due'], 2) }}</span>
                 </div>
 
-                <form wire:submit="completeCheckout" class="mt-4 space-y-4">
+                <form @submit.prevent="$wire.completeCheckoutQuick({{ $selectedTab->id }}, payMethod, parseFloat(tenderedAmt || 0), payRef)" class="mt-4 space-y-4">
                     <div>
                         <x-input-label value="Payment Method" />
                         <div class="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                             @foreach (PaymentMethod::cases() as $pm)
                                 <button
                                     type="button"
-                                    wire:click="$set('paymentMethod', '{{ $pm->value }}')"
-                                    @class([
-                                        'rounded-lg border px-3 py-2 text-xs font-semibold transition',
-                                        'border-forest bg-forest text-white' => $paymentMethod === $pm->value,
-                                        'border-sage bg-white text-charcoal hover:border-pine' => $paymentMethod !== $pm->value,
-                                    ])
+                                    @click="payMethod = '{{ $pm->value }}'"
+                                    :class="payMethod === '{{ $pm->value }}' ? 'border-forest bg-forest text-white' : 'border-sage bg-white text-charcoal hover:border-pine'"
+                                    class="rounded-lg border px-3 py-2 text-xs font-semibold transition"
                                 >
                                     {{ $pm->label() }}
                                 </button>
@@ -1254,46 +1407,44 @@ new class extends Component
                         </div>
                     </div>
 
-                    @if ($paymentMethod === 'cash')
-                        <div>
-                            <div class="flex items-center justify-between">
-                                <x-input-label for="tendered" value="Cash Tendered (₱)" />
-                                <div class="flex gap-1">
-                                    @foreach (array_unique([$billingPreview['total_due'], 500, 1000, 2000]) as $preset)
-                                        @if ($preset >= $billingPreview['total_due'])
-                                            <button
-                                                type="button"
-                                                wire:click="setQuickCash({{ $preset }})"
-                                                class="rounded border border-sage bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums hover:border-pine"
-                                            >
-                                                {{ $preset == $billingPreview['total_due'] ? 'Exact' : '₱'.number_format($preset, 0) }}
-                                            </button>
-                                        @endif
-                                    @endforeach
-                                </div>
+                    <div x-show="payMethod === 'cash'">
+                        <div class="flex items-center justify-between">
+                            <x-input-label value="Cash Tendered (₱)" />
+                            <div class="flex gap-1">
+                                @foreach (array_unique([$billingPreview['total_due'], 500, 1000, 2000]) as $preset)
+                                    @if ($preset >= $billingPreview['total_due'])
+                                        <button
+                                            type="button"
+                                            @click="tenderedAmt = '{{ number_format($preset, 2, '.', '') }}'"
+                                            class="rounded border border-sage bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums hover:border-pine"
+                                        >
+                                            {{ $preset == $billingPreview['total_due'] ? 'Exact' : '₱'.number_format($preset, 0) }}
+                                        </button>
+                                    @endif
+                                @endforeach
                             </div>
-                            <x-text-input id="tendered" wire:model.live="amountTendered" type="number" step="0.01" min="0" class="mt-1.5 block w-full text-sm tabular-nums" required />
-                            <x-input-error :messages="$errors->get('amount_tendered')" class="mt-1.5" />
+                        </div>
+                        <x-text-input x-model="tenderedAmt" type="number" step="0.01" min="0" class="mt-1.5 block w-full text-sm tabular-nums" />
+                        <x-input-error :messages="$errors->get('amount_tendered')" class="mt-1.5" />
 
-                            @php
-                                $liveChange = max(0, round(((float) $amountTendered) - $billingPreview['total_due'], 2));
-                            @endphp
-                            <div class="mt-2 flex justify-between text-xs font-semibold tabular-nums text-pine">
-                                <span>Change Due</span>
-                                <span>₱{{ number_format($liveChange, 2) }}</span>
-                            </div>
+                        <div class="mt-2 flex justify-between text-xs font-semibold tabular-nums text-pine">
+                            <span>Change Due</span>
+                            <span x-text="formatPeso(Math.max(0, (parseFloat(tenderedAmt || 0) - {{ $billingPreview['total_due'] }})))"></span>
                         </div>
-                    @else
-                        <div>
-                            <x-input-label for="pay_ref" value="Transaction / Reference Number" />
-                            <x-text-input id="pay_ref" wire:model="paymentReference" type="text" class="mt-1.5 block w-full text-sm" placeholder="Enter GCash / Bank / QR reference..." required />
-                            <x-input-error :messages="$errors->get('payment_reference')" class="mt-1.5" />
-                        </div>
-                    @endif
+                    </div>
+
+                    <div x-cloak x-show="payMethod !== 'cash'">
+                        <x-input-label value="Transaction / Reference Number" />
+                        <x-text-input x-model="payRef" type="text" class="mt-1.5 block w-full text-sm" placeholder="Enter GCash / Bank / QR reference..." />
+                        <x-input-error :messages="$errors->get('payment_reference')" class="mt-1.5" />
+                    </div>
 
                     <div class="flex justify-end gap-2 border-t border-sage pt-4">
-                        <x-secondary-button wire:click="$set('showCheckoutModal', false)">Cancel</x-secondary-button>
-                        <x-primary-button>Complete Payment & Issue OR</x-primary-button>
+                        <x-secondary-button @click="checkoutModal = false">Cancel</x-secondary-button>
+                        <x-primary-button wire:loading.attr="disabled" wire:target="completeCheckoutQuick">
+                            <span wire:loading.remove wire:target="completeCheckoutQuick">Complete Payment & Issue OR</span>
+                            <span wire:loading wire:target="completeCheckoutQuick">Issuing Receipt…</span>
+                        </x-primary-button>
                     </div>
                 </form>
             </div>

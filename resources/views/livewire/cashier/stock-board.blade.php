@@ -29,7 +29,7 @@ new class extends Component
             ->orderBy('name')
             ->get();
 
-        $lowCount = InventoryItem::query()->whereColumn('stock_qty', '<=', 'min_qty')->count();
+        $lowCount = $items->filter(fn (InventoryItem $i) => $i->isLowStock())->count();
 
         $movements = StockMovement::query()
             ->with(['inventoryItem', 'user'])
@@ -38,16 +38,44 @@ new class extends Component
             ->limit(25)
             ->get();
 
+        $itemsMeta = [];
+        foreach ($items as $inv) {
+            $itemsMeta[$inv->id] = [
+                'station' => $inv->station->value,
+                'low' => $inv->isLowStock(),
+                'search' => strtolower($inv->name),
+            ];
+        }
+
         return [
             'shiftDate' => $shiftDate,
             'items' => $items,
+            'itemsMeta' => $itemsMeta,
             'lowCount' => $lowCount,
             'movements' => $movements,
         ];
     }
 }; ?>
 
-<div wire:poll.5s class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+<div
+    wire:poll.15s.visible
+    x-data="{
+        station: 'all',
+        lowOnly: false,
+        q: '',
+        meta: @js($itemsMeta),
+        showRow(id) {
+            const m = this.meta[id];
+            if (!m) return true;
+            if (this.station !== 'all' && m.station !== this.station) return false;
+            if (this.lowOnly && !m.low) return false;
+            if (this.q.trim() !== '' && !m.search.includes(this.q.trim().toLowerCase())) return false;
+            return true;
+        }
+    }"
+    x-effect="meta = @js($itemsMeta)"
+    class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
+>
     <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
             <h1 class="text-lg font-semibold tracking-tight text-forest">Live Bar & Kitchen Stock Monitor</h1>
@@ -58,12 +86,9 @@ new class extends Component
             @foreach (['all' => 'All Stations', 'bar' => 'Bar Stock', 'kitchen' => 'Kitchen Stock'] as $key => $label)
                 <button
                     type="button"
-                    wire:click="$set('stationFilter', '{{ $key }}')"
-                    @class([
-                        'rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                        'bg-forest text-white shadow-sm' => $stationFilter === $key,
-                        'border border-sage bg-white text-charcoal hover:border-pine' => $stationFilter !== $key,
-                    ])
+                    @click="station = '{{ $key }}'"
+                    :class="station === '{{ $key }}' ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
+                    class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
                 >
                     {{ $label }}
                 </button>
@@ -71,19 +96,16 @@ new class extends Component
 
             <button
                 type="button"
-                wire:click="$toggle('lowStockOnly')"
-                @class([
-                    'rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                    'bg-amber text-charcoal font-semibold' => $lowStockOnly,
-                    'border border-sage bg-white text-charcoal hover:border-amber' => ! $lowStockOnly,
-                ])
+                @click="lowOnly = !lowOnly"
+                :class="lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
+                class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
             >
                 Low Stock ({{ $lowCount }})
             </button>
 
             <input
                 type="search"
-                wire:model.live.debounce.200ms="search"
+                x-model="q"
                 placeholder="Search ingredient/drink..."
                 class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
             >
@@ -91,7 +113,6 @@ new class extends Component
     </div>
 
     <div class="mt-5 grid items-start gap-6 lg:grid-cols-12">
-        <!-- Stock Levels Table -->
         <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm lg:col-span-8">
             <div class="overflow-x-auto">
                 <table class="min-w-full divide-y divide-sage text-xs">
@@ -105,13 +126,13 @@ new class extends Component
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-sage">
-                        @forelse ($items as $inv)
+                        @foreach ($items as $inv)
                             @php
                                 $low = $inv->isLowStock();
                                 $zero = (float) $inv->stock_qty <= 0;
                                 $linkedDishes = $inv->menuIngredients->pluck('menuItem.name')->filter()->values()->all();
                             @endphp
-                            <tr class="hover:bg-canvas/60">
+                            <tr x-show="showRow({{ $inv->id }})" class="hover:bg-canvas/60">
                                 <td class="px-4 py-2.5">
                                     <div class="font-semibold text-charcoal">{{ $inv->name }}</div>
                                     @if ($linkedDishes !== [])
@@ -141,17 +162,12 @@ new class extends Component
                                     @endif
                                 </td>
                             </tr>
-                        @empty
-                            <tr>
-                                <td colspan="5" class="px-4 py-8 text-center text-charcoal/55">No inventory items match this filter.</td>
-                            </tr>
-                        @endforelse
+                        @endforeach
                     </tbody>
                 </table>
             </div>
         </div>
 
-        <!-- Shift Stock Ledger -->
         <div class="rounded-lg border border-sage bg-surface p-4 lg:col-span-4">
             <h2 class="text-sm font-semibold text-forest">Shift Stock Ledger ({{ $shiftDate->format('M j') }})</h2>
             <p class="text-xs text-charcoal/60">Latest 25 inventory movements</p>

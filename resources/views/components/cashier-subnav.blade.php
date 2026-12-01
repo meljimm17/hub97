@@ -1,21 +1,25 @@
 @php
-    use App\Enums\SessionStatus;
     use App\Enums\TabStatus;
     use App\Enums\WaitingListStatus;
-    use App\Models\Receipt;
-    use App\Models\SessionSegment;
-    use App\Models\Tab;
-    use App\Models\WaitingListEntry;
     use App\Support\Shift;
+    use Illuminate\Support\Facades\DB;
 
     $todayShift = Shift::today()->toDateString();
-    $activeTablesCount = SessionSegment::query()->whereNull('ended_at')->count();
-    $openTabsCount = Tab::query()->where('status', TabStatus::Open->value)->count();
-    $waitingCount = WaitingListEntry::query()
-        ->whereDate('shift_date', $todayShift)
-        ->where('status', WaitingListStatus::Waiting->value)
-        ->count();
-    $receiptsCount = Receipt::query()->whereDate('shift_date', $todayShift)->count();
+
+    // Single combined query instead of 4 separate network round-trips to Supabase.
+    $counts = DB::selectOne(
+        'SELECT
+            (SELECT COUNT(*) FROM session_segments WHERE ended_at IS NULL) AS active_tables,
+            (SELECT COUNT(*) FROM tabs WHERE status = ?) AS open_tabs,
+            (SELECT COUNT(*) FROM waiting_list_entries WHERE shift_date = ? AND status = ?) AS waiting_count,
+            (SELECT COUNT(*) FROM receipts WHERE shift_date = ?) AS receipts_count',
+        [TabStatus::Open->value, $todayShift, WaitingListStatus::Waiting->value, $todayShift]
+    );
+
+    $activeTablesCount = (int) ($counts->active_tables ?? 0);
+    $openTabsCount = (int) ($counts->open_tabs ?? 0);
+    $waitingCount = (int) ($counts->waiting_count ?? 0);
+    $receiptsCount = (int) ($counts->receipts_count ?? 0);
 
     $tabs = [
         [
@@ -51,7 +55,7 @@
             @foreach ($tabs as $tab)
                 <a
                     href="{{ route($tab['route']) }}"
-                    wire:navigate
+                    wire:navigate.hover
                     @class([
                         'inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-medium transition',
                         'bg-forest text-white shadow-sm' => $tab['active'],
@@ -70,7 +74,7 @@
 
         <div class="hidden items-center gap-2 text-xs text-charcoal/60 lg:flex">
             <span class="inline-block h-2 w-2 rounded-full bg-lime"></span>
-            <span>Auto-syncing every 5s</span>
+            <span>Live sync active</span>
         </div>
     </div>
 </div>
