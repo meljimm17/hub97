@@ -1,8 +1,44 @@
 @import 'tailwindcss';
 
+@plugin '@tailwindcss/forms';
+
 @source '../views';
+@source '../../app';
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 
+/*
+ * Hub 97 design tokens — see AGENTS.md §4. Light mode only.
+ */
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+
+    --color-forest: #1b4332;
+    --color-pine: #2d6a4f;
+    --color-canvas: #fffdf5;
+    --color-surface: #f7f1df;
+    --color-sage: #d8e2dc;
+    --color-charcoal: #1f2937;
+    --color-lime: #84cc16;
+    --color-selected: #15803d;
+    --color-amber: #fbbf24;
+}
+
+@layer base {
+    html {
+        color-scheme: light;
+    }
+
+    body {
+        @apply bg-canvas text-charcoal antialiased;
+    }
+
+    *,
+    ::after,
+    ::before {
+        border-color: var(--color-sage);
+    }
+}
+
+[x-cloak] {
+    display: none !important;
 }
