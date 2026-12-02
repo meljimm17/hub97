@@ -10,6 +10,7 @@ use App\Models\StockMovement;
 use App\Models\SupplyReceiving;
 use App\Models\User;
 use App\Services\PosOrderService;
+use Carbon\CarbonImmutable;
 use Database\Seeders\BilliardTableSeeder;
 use Database\Seeders\MenuAndInventorySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -72,13 +73,27 @@ class KitchenPhase3Test extends TestCase
         $chickenOrderItem = $order->items()->where('name', 'Buttered Chicken')->firstOrFail();
         $wingsOrderItem = $order->items()->where('name', 'Chicken Wings')->firstOrFail();
 
-        // Mark single dish served
+        // Prepare single dish first (unlocks Serve), then mark served
+        $board->call('markItemPrepared', $chickenOrderItem->id)->assertHasNoErrors();
+        $this->assertNotNull($chickenOrderItem->fresh()->prepared_at);
+
         $board->call('markItemServed', $chickenOrderItem->id)->assertHasNoErrors();
         $this->assertSame(KitchenStatus::Served, $chickenOrderItem->fresh()->kitchen_status);
         $this->assertNotNull($chickenOrderItem->fresh()->served_at);
         $this->assertSame(KitchenStatus::Preparing, $wingsOrderItem->fresh()->kitchen_status);
 
-        // Serve remaining dishes in the round with Serve All
+        // Cashier POS sees Ready-to-Serve notification and can acknowledge pickup
+        $this->actingAs($cashier);
+        $pos = Volt::test('cashier.pos-board')
+            ->assertSee('Food Ready to Serve')
+            ->assertSee('Buttered Chicken')
+            ->call('acknowledgeKitchenPickup', $chickenOrderItem->id)
+            ->assertHasNoErrors();
+        $this->assertNotNull($chickenOrderItem->fresh()->picked_up_at);
+
+        // Prepare & Serve remaining dishes in the round
+        $this->actingAs($kitchen);
+        $board->call('markOrderPrepared', $order->id)->assertHasNoErrors();
         $board->call('markOrderServed', $order->id)->assertHasNoErrors();
         $this->assertSame(KitchenStatus::Served, $wingsOrderItem->fresh()->kitchen_status);
     }
@@ -158,7 +173,7 @@ class KitchenPhase3Test extends TestCase
         $posService = app(PosOrderService::class);
 
         // Tab opened on previous shift (e.g. 2:00 AM before 6:00 AM rollover)
-        $yesterdayMorning = \Carbon\CarbonImmutable::parse('2026-12-02 02:00:00', 'Asia/Manila');
+        $yesterdayMorning = CarbonImmutable::parse('2026-12-02 02:00:00', 'Asia/Manila');
         $tab = $posService->openCounterTab('Maria', $cashier, $yesterdayMorning);
         $this->assertSame('2026-12-01', $tab->shift_date->toDateString());
 
@@ -166,7 +181,7 @@ class KitchenPhase3Test extends TestCase
         $wings = MenuItem::query()->where('name', 'Chicken Wings')->firstOrFail();
         $posService->confirmRound($tab, [
             ['menu_item_id' => $wings->id, 'quantity' => 1],
-        ], $cashier, \Carbon\CarbonImmutable::parse('2026-12-02 12:04:00', 'Asia/Manila'));
+        ], $cashier, CarbonImmutable::parse('2026-12-02 12:04:00', 'Asia/Manila'));
 
         $this->actingAs($kitchen);
 

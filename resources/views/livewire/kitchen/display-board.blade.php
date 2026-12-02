@@ -13,18 +13,34 @@ new class extends Component
 {
     public ?string $flashBanner = null;
 
+    public string $search = '';
+
+    public function markItemPrepared(int $orderItemId, KitchenService $kitchenService): void
+    {
+        $item = OrderItem::query()->findOrFail($orderItemId);
+        $updated = $kitchenService->markItemPrepared($item);
+        $this->flashBanner = "Started preparing {$updated->quantity}× {$updated->name}. Serve is now unlocked.";
+    }
+
+    public function markOrderPrepared(int $orderId, KitchenService $kitchenService): void
+    {
+        $order = Order::query()->with('tab')->findOrFail($orderId);
+        $count = $kitchenService->markOrderPrepared($order);
+        $this->flashBanner = "Started preparing {$count} dish(es) in Round #{$order->round_no} ({$order->tab?->customer_name}).";
+    }
+
     public function markItemServed(int $orderItemId, KitchenService $kitchenService): void
     {
         $item = OrderItem::query()->findOrFail($orderItemId);
         $updated = $kitchenService->markItemServed($item);
-        $this->flashBanner = "Marked {$updated->quantity}× {$updated->name} as Served.";
+        $this->flashBanner = "Marked {$updated->quantity}× {$updated->name} as Ready to Serve (Cashier notified).";
     }
 
     public function markOrderServed(int $orderId, KitchenService $kitchenService): void
     {
         $order = Order::query()->with('tab')->findOrFail($orderId);
         $count = $kitchenService->markOrderServed($order);
-        $this->flashBanner = "Marked {$count} dish(es) in Round #{$order->round_no} ({$order->tab?->customer_name}) as Served.";
+        $this->flashBanner = "Marked {$count} dish(es) in Round #{$order->round_no} ({$order->tab?->customer_name}) as Ready to Serve (Cashier notified).";
     }
 
     /**
@@ -48,6 +64,17 @@ new class extends Component
             ->orderBy('confirmed_at')
             ->orderBy('id')
             ->get();
+
+        $needle = mb_strtolower(trim($this->search));
+        if ($needle !== '') {
+            $orders = $orders->filter(function (Order $o) use ($needle): bool {
+                $tabName = $o->tab?->customer_name ?? '';
+                $tableName = $o->tab?->tableSession?->segments?->sortByDesc('id')->first()?->table?->name ?? '';
+                $dishNames = $o->items->pluck('name')->implode(' ');
+
+                return str_contains(mb_strtolower("{$tabName} {$tableName} {$dishNames} #{$o->round_no}"), $needle);
+            })->values();
+        }
 
         $preparingOrdersCount = 0;
         $preparingItemsCount = 0;
@@ -104,15 +131,7 @@ new class extends Component
     x-effect="meta = @js($ticketMeta)"
     class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
 >
-    @if ($flashBanner)
-        <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
-            <div class="flex items-center gap-2.5">
-                <span class="inline-block h-2.5 w-2.5 rounded-full bg-selected"></span>
-                <span class="font-medium">{{ $flashBanner }}</span>
-            </div>
-            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
-        </div>
-    @endif
+    <x-flash-banner :message="$flashBanner" type="success" />
 
     <!-- Header & Instant 0ms Filter Bar -->
     <div class="flex flex-wrap items-center justify-between gap-4">
@@ -150,6 +169,13 @@ new class extends Component
             >
                 All Today ({{ $orders->count() }})
             </button>
+
+            <input
+                type="search"
+                wire:model.live.debounce.200ms="search"
+                placeholder="Search guest, table, or dish..."
+                class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
+            >
 
             <button
                 type="button"
@@ -217,7 +243,10 @@ new class extends Component
                     <!-- Dish Lines -->
                     <div class="mt-3 divide-y divide-sage/70">
                         @foreach ($order->items as $item)
-                            @php $isServed = $item->kitchen_status === KitchenStatus::Served; @endphp
+                            @php
+                                $isServed = $item->kitchen_status === KitchenStatus::Served;
+                                $isPrepared = $item->prepared_at !== null;
+                            @endphp
 
                             <div class="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
                                 <div class="min-w-0">
@@ -231,23 +260,53 @@ new class extends Component
                                     @if ($item->notes)
                                         <div class="mt-0.5 text-xs text-pine">Note: {{ $item->notes }}</div>
                                     @endif
-                                    @if ($isServed && $item->served_at)
+                                    @if (! $isServed && $isPrepared)
+                                        <div class="mt-0.5 text-[11px] font-medium text-pine">
+                                            Preparing since {{ $item->prepared_at->format('g:i A') }}
+                                        </div>
+                                    @elseif ($isServed && $item->served_at)
                                         <div class="mt-0.5 text-[11px] tabular-nums text-charcoal/50">
-                                            Served at {{ $item->served_at->format('g:i A') }}
+                                            Ready / Served at {{ $item->served_at->format('g:i A') }}
                                         </div>
                                     @endif
                                 </div>
 
                                 @if (! $isServed)
-                                    <button
-                                        type="button"
-                                        wire:click="markItemServed({{ $item->id }})"
-                                        wire:loading.attr="disabled"
-                                        wire:target="markItemServed({{ $item->id }})"
-                                        class="touch-manipulation shrink-0 rounded-lg border border-sage bg-surface px-3 py-2 text-xs font-semibold text-forest transition hover:border-forest hover:bg-forest hover:text-white disabled:opacity-50"
-                                    >
-                                        Mark Served
-                                    </button>
+                                    <div class="flex w-24 shrink-0 flex-col gap-1.5">
+                                        @if (! $isPrepared)
+                                            <button
+                                                type="button"
+                                                wire:click="markItemPrepared({{ $item->id }})"
+                                                wire:loading.attr="disabled"
+                                                wire:target="markItemPrepared({{ $item->id }})"
+                                                class="touch-manipulation w-full rounded-lg border border-amber bg-amber/25 px-2.5 py-1.5 text-xs font-semibold text-charcoal transition hover:bg-amber disabled:opacity-50"
+                                            >
+                                                Prepare
+                                            </button>
+                                        @else
+                                            <span class="inline-flex w-full items-center justify-center rounded-lg border border-selected/30 bg-selected/15 px-2.5 py-1 text-[11px] font-semibold text-selected">
+                                                Preparing ✓
+                                            </span>
+                                        @endif
+
+                                        <button
+                                            type="button"
+                                            wire:click="markItemServed({{ $item->id }})"
+                                            wire:loading.attr="disabled"
+                                            wire:target="markItemServed({{ $item->id }})"
+                                            @disabled(! $isPrepared)
+                                            @class([
+                                                'touch-manipulation inline-flex w-full items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition',
+                                                'bg-forest text-white shadow-sm hover:bg-pine disabled:opacity-50' => $isPrepared,
+                                                'cursor-not-allowed border border-sage bg-canvas text-charcoal/40' => ! $isPrepared,
+                                            ])
+                                        >
+                                            @if (! $isPrepared)
+                                                <svg class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 11h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2z" /></svg>
+                                            @endif
+                                            <span>Serve</span>
+                                        </button>
+                                    </div>
                                 @else
                                     <span class="shrink-0 rounded-md border border-sage bg-canvas px-2.5 py-1 text-[11px] font-medium text-selected">
                                         Served
@@ -259,15 +318,43 @@ new class extends Component
                 </div>
 
                 @if ($pendingItems > 0)
-                    <div class="mt-4 border-t border-sage pt-3">
+                    @php
+                        $unpreparedCount = $order->items->where('kitchen_status', KitchenStatus::Preparing)->whereNull('prepared_at')->count();
+                        $allPrepared = $unpreparedCount === 0;
+                    @endphp
+                    <div class="mt-4 space-y-2 border-t border-sage pt-3">
+                        @if ($unpreparedCount > 0)
+                            <button
+                                type="button"
+                                wire:click="markOrderPrepared({{ $order->id }})"
+                                wire:loading.attr="disabled"
+                                wire:target="markOrderPrepared({{ $order->id }})"
+                                class="touch-manipulation w-full rounded-lg border border-amber bg-amber/25 px-4 py-2 text-xs font-semibold text-charcoal transition hover:bg-amber disabled:opacity-50"
+                            >
+                                Prepare All ({{ $unpreparedCount }})
+                            </button>
+                        @endif
+
                         <button
                             type="button"
                             wire:click="markOrderServed({{ $order->id }})"
                             wire:loading.attr="disabled"
                             wire:target="markOrderServed({{ $order->id }})"
-                            class="touch-manipulation w-full rounded-lg bg-forest px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-pine disabled:opacity-50"
+                            @disabled(! $allPrepared)
+                            @class([
+                                'touch-manipulation w-full rounded-lg px-4 py-2.5 text-xs font-semibold transition',
+                                'bg-forest text-white shadow-sm hover:bg-pine disabled:opacity-50' => $allPrepared,
+                                'cursor-not-allowed border border-sage bg-canvas text-charcoal/40' => ! $allPrepared,
+                            ])
                         >
-                            <span wire:loading.remove wire:target="markOrderServed({{ $order->id }})">Serve All ({{ $pendingItems }})</span>
+                            <span wire:loading.remove wire:target="markOrderServed({{ $order->id }})" class="inline-flex items-center justify-center gap-1.5">
+                                @if (! $allPrepared)
+                                    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 11h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2z" /></svg>
+                                    <span>Serve All ({{ $pendingItems }}) — Prepare first</span>
+                                @else
+                                    <span>Serve All ({{ $pendingItems }})</span>
+                                @endif
+                            </span>
                             <span wire:loading wire:target="markOrderServed({{ $order->id }})">Updating…</span>
                         </button>
                     </div>

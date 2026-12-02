@@ -8,12 +8,21 @@ use App\Http\Controllers\DashboardRedirectController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\Kitchen\DisplayController as KitchenDisplayController;
 use App\Http\Controllers\Kitchen\StockController as KitchenStockController;
+use App\Http\Controllers\MyReservationController;
+use App\Http\Controllers\Owner\AuditLogController as OwnerAuditLogController;
 use App\Http\Controllers\Owner\DashboardController as OwnerDashboardController;
+use App\Http\Controllers\Owner\ManagementController as OwnerManagementController;
+use App\Http\Controllers\Owner\ReportController as OwnerReportController;
+use App\Http\Controllers\Owner\ReservationController as OwnerReservationController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
-// Public (Phase 4 replaces this with the 4-step Reservation flow)
+// Public Website & 4-Step Reservation Flow (No Login Required)
 Route::get('/', [HomeController::class, 'index'])->name('home');
+Route::get('/about', [HomeController::class, 'about'])->name('about');
+Route::get('/terms', [HomeController::class, 'terms'])->name('terms');
+Route::get('/reserve', [HomeController::class, 'reserve'])->name('reserve');
+Route::get('/my-reservations', [MyReservationController::class, 'index'])->name('my-reservations');
 
 // Role-aware redirector: sends staff to their workspace home.
 Route::get('dashboard', DashboardRedirectController::class)
@@ -27,6 +36,13 @@ Route::get('profile', [ProfileController::class, 'edit'])
 // Owner / Admin workspace
 Route::middleware(['auth', 'role:owner'])->prefix('owner')->name('owner.')->group(function () {
     Route::get('dashboard', [OwnerDashboardController::class, 'index'])->name('dashboard');
+    Route::get('reservations', [OwnerReservationController::class, 'index'])->name('reservations');
+    Route::get('reservations/{reservation}/proof', [OwnerReservationController::class, 'proof'])->name('reservations.proof');
+    Route::get('manage', [OwnerManagementController::class, 'index'])->name('manage');
+    Route::get('reports', [OwnerReportController::class, 'index'])->name('reports');
+    Route::get('reports/closing-pdf', [OwnerReportController::class, 'closingPdf'])->name('reports.closing-pdf');
+    Route::get('reports/shopping-list-pdf', [OwnerReportController::class, 'shoppingListPdf'])->name('reports.shopping-list-pdf');
+    Route::get('audit-logs', [OwnerAuditLogController::class, 'index'])->name('audit-logs');
 });
 
 // Cashier / Barista workspace

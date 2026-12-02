@@ -316,12 +316,7 @@ new class extends Component
     }"
     class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
 >
-    @if ($flashBanner)
-        <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
-            <span class="font-medium">{{ $flashBanner }}</span>
-            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs text-charcoal/50 hover:text-charcoal">Dismiss</button>
-        </div>
-    @endif
+    <x-flash-banner :message="$flashBanner" type="success" />
 
     <div class="grid items-start gap-6 lg:grid-cols-12">
         <!-- LEFT 8 COLS: LIVE MULTI-TABLE TIME MATRIX -->
@@ -436,9 +431,9 @@ new class extends Component
                                                     type="button"
                                                     @click="togglePick('{{ $dateStr }}', {{ $table->id }}, '{{ addslashes($table->name) }}', {{ $hour }}, {{ $cell['rate'] }})"
                                                     :class="isPicked('{{ $dateStr }}', {{ $table->id }}, {{ $hour }})
-                                                        ? 'border-selected bg-lime text-white shadow-sm'
+                                                        ? 'border-selected bg-selected text-white shadow-sm'
                                                         : 'border-sage bg-canvas/50 hover:border-pine hover:bg-white'"
-                                                    class="touch-manipulation flex w-full flex-col items-start rounded-md border px-2.5 py-2.5 text-left transition active:scale-[0.98]"
+                                                    class="touch-manipulation flex w-full flex-col items-start rounded-md border px-2.5 py-2.5 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-pine"
                                                 >
                                                     <span class="font-semibold tabular-nums">₱{{ number_format($cell['rate'], 0) }}/hr</span>
                                                     <span

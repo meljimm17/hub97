@@ -64,6 +64,7 @@ new class extends Component
 
         $kitchenItems = InventoryItem::query()
             ->with(['menuIngredients.menuItem.menuIngredients.inventoryItem'])
+            ->where('is_archived', false)
             ->where('station', Station::Kitchen->value)
             ->orderBy('name')
             ->get();
@@ -160,15 +161,7 @@ new class extends Component
     x-effect="meta = @js($itemsMeta)"
     class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
 >
-    @if ($flashBanner)
-        <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
-            <div class="flex items-center gap-2.5">
-                <span class="inline-block h-2.5 w-2.5 rounded-full bg-selected"></span>
-                <span class="font-medium">{{ $flashBanner }}</span>
-            </div>
-            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
-        </div>
-    @endif
+    <x-flash-banner :message="$flashBanner" type="success" />
 
     <div class="grid items-start gap-6 lg:grid-cols-12">
         <!-- LEFT 7 COLS: KITCHEN INGREDIENT LEVELS (AUTO SOLD-OUT STATUS ONLY) -->
@@ -192,7 +185,16 @@ new class extends Component
 
                     <button
                         type="button"
-                        @click="lowOnly = !lowOnly"
+                        @click="lowOnly = false"
+                        :class="!lowOnly ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
+                        class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                    >
+                        All Stock ({{ $kitchenItems->count() }})
+                    </button>
+
+                    <button
+                        type="button"
+                        @click="lowOnly = true"
                         :class="lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
                         class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
@@ -254,14 +256,12 @@ new class extends Component
                                         {{ $inv->formattedQty((string) $inv->min_qty) }} {{ $inv->unit }}
                                     </td>
                                     <td class="px-3 py-3">
-                                        @if ($zero)
-                                            <span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">Out</span>
-                                        @elseif ($low)
-                                            <span class="rounded-full bg-amber/30 px-2 py-0.5 text-[11px] font-semibold text-charcoal">Low</span>
-                                        @else
-                                            <span class="inline-flex items-center gap-1 text-[11px] font-medium text-selected">
-                                                <span class="h-1.5 w-1.5 rounded-full bg-lime"></span> OK
-                                            </span>
+                                        @php $meta = $inv->statusMeta(); @endphp
+                                        <span class="inline-block rounded-full border px-2 py-0.5 text-[11px] font-semibold {{ $meta['badgeClass'] }}">
+                                            {{ $meta['label'] }}
+                                        </span>
+                                        @if ($inv->expires_at)
+                                            <div class="mt-0.5 text-[10px] tabular-nums text-charcoal/55">Exp {{ $inv->expires_at->format('M j, Y') }}</div>
                                         @endif
                                     </td>
                                     <td class="px-4 py-3 text-right">
@@ -275,6 +275,22 @@ new class extends Component
                                     </td>
                                 </tr>
                             @endforeach
+
+                            @if ($lowCount === 0)
+                                <tr x-cloak x-show="lowOnly">
+                                    <td colspan="5" class="px-4 py-8 text-center">
+                                        <p class="text-sm font-semibold text-forest">All kitchen ingredients are well-stocked</p>
+                                        <p class="mt-1 text-xs text-charcoal/60">No ingredients are currently at or below their minimum alert level.</p>
+                                        <button
+                                            type="button"
+                                            @click="lowOnly = false"
+                                            class="mt-3 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-pine"
+                                        >
+                                            Show All Stock
+                                        </button>
+                                    </td>
+                                </tr>
+                            @endif
                         </tbody>
                     </table>
                 </div>

@@ -18,6 +18,7 @@ class DatabaseSeeder extends Seeder
             StaffSeeder::class,
             BilliardTableSeeder::class,
             MenuAndInventorySeeder::class,
+            SettingsSeeder::class,
         ]);
     }
 }

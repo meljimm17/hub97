@@ -17,7 +17,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'quantity',
     'line_total',
     'kitchen_status',
+    'prepared_at',
     'served_at',
+    'picked_up_at',
     'notes',
 ])]
 class OrderItem extends Model
@@ -30,7 +32,9 @@ class OrderItem extends Model
             'quantity' => 'integer',
             'line_total' => 'decimal:2',
             'kitchen_status' => KitchenStatus::class,
+            'prepared_at' => 'datetime',
             'served_at' => 'datetime',
+            'picked_up_at' => 'datetime',
         ];
     }
 

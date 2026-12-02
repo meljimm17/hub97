@@ -27,8 +27,8 @@ new #[Layout('layouts.guest')] class extends Component
 
 <div>
     <div class="mb-6">
-        <h1 class="text-xl font-semibold tracking-tight text-forest">Staff sign in</h1>
-        <p class="mt-1 text-sm text-charcoal/60">Owner, Cashier and Kitchen accounts only.</p>
+        <h1 class="text-2xl font-semibold tracking-tight text-forest">Welcome back</h1>
+        <p class="mt-1 text-xs text-charcoal/60">Staff sign in · Owner, Cashier &amp; Kitchen accounts only.</p>
     </div>
 
     <x-auth-session-status class="mb-4" :status="session('status')" />
@@ -63,7 +63,7 @@ new #[Layout('layouts.guest')] class extends Component
         </div>
 
         <x-primary-button class="w-full">
-            <span wire:loading.remove wire:target="login">{{ __('Sign in') }}</span>
+            <span wire:loading.remove wire:target="login">{{ __('Login') }}</span>
             <span wire:loading wire:target="login">Signing in…</span>
         </x-primary-button>
     </form>

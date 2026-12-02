@@ -1,6 +1,5 @@
 <x-app-layout>
     <x-slot name="title">{{ $receipt->receipt_no }} · Official Receipt</x-slot>
-    <x-cashier-subnav />
 
     <div class="mx-auto max-w-xl px-4 py-8 sm:px-6">
         <div class="no-print mb-5 flex items-center justify-between gap-3">

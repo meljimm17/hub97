@@ -169,7 +169,7 @@ class MenuAndInventorySeeder extends Seeder
                     ],
                 ],
                 [
-                    'name' => 'Bar Drinks',
+                    'name' => 'Alcoholic Drinks',
                     'station' => Station::Bar,
                     'sort_order' => 8,
                     'items' => [

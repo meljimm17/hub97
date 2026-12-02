@@ -11,6 +11,7 @@ use App\Enums\TabType;
 use App\Models\InventoryItem;
 use App\Models\MenuItem;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\StockMovement;
 use App\Models\Tab;
 use App\Models\User;
@@ -266,5 +267,43 @@ class PosOrderService
 
             return $lockedOrder->fresh('items');
         });
+    }
+
+    /**
+     * Barista Step 1: Mark a Bar / Coffee drink as actively being prepared (unlocks Serve).
+     */
+    public function markBarItemPrepared(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        if ($item->station !== Station::Bar) {
+            throw ValidationException::withMessages(['order_item' => 'Only Bar / Coffee items can be prepared here.']);
+        }
+
+        if ($item->prepared_at === null) {
+            $item->update(['prepared_at' => $now]);
+        }
+
+        return $item->fresh();
+    }
+
+    /**
+     * Barista Step 2: Mark a Bar / Coffee drink as Served.
+     */
+    public function markBarItemServed(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        if ($item->station !== Station::Bar) {
+            throw ValidationException::withMessages(['order_item' => 'Only Bar / Coffee items can be served here.']);
+        }
+
+        $item->update([
+            'prepared_at' => $item->prepared_at ?? $now,
+            'served_at' => $now,
+            'picked_up_at' => $now,
+        ]);
+
+        return $item->fresh();
     }
 }

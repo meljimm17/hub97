@@ -1,14 +1,17 @@
 <?php
 
+use App\Enums\KitchenStatus;
+use App\Enums\OrderStatus;
+use App\Enums\ReservationStatus;
+use App\Enums\Station;
 use App\Livewire\Actions\Logout;
-use App\Support\Shift;
+use Illuminate\Support\Facades\DB;
 use Livewire\Volt\Component;
 
 new class extends Component
 {
-    /**
-     * Log the current user out of the application.
-     */
+    public string $pageTitle = 'Workspace';
+
     public function logout(Logout $logout): void
     {
         $logout();
@@ -22,118 +25,281 @@ new class extends Component
     public function with(): array
     {
         $user = auth()->user();
-        $links = [];
 
+        $counts = DB::selectOne(
+            'SELECT
+                (SELECT COUNT(*) FROM reservations WHERE status = ?) AS pending_res,
+                (SELECT COUNT(*) FROM inventory_items WHERE is_archived = false AND stock_qty <= min_qty) AS low_stock,
+                (SELECT COUNT(*) FROM order_items oi INNER JOIN orders o ON o.id = oi.order_id WHERE o.status = ? AND oi.station = ? AND oi.kitchen_status = ?) AS preparing_kitchen',
+            [
+                ReservationStatus::PendingVerification->value,
+                OrderStatus::Confirmed->value,
+                Station::Kitchen->value,
+                KitchenStatus::Preparing->value,
+            ]
+        );
+
+        $pendingRes = (int) ($counts->pending_res ?? 0);
+        $lowStock = (int) ($counts->low_stock ?? 0);
+        $preparingKitchen = (int) ($counts->preparing_kitchen ?? 0);
+
+        $adminLinks = [];
         if ($user->isOwner()) {
-            $links[] = ['label' => 'Owner Overview', 'route' => 'owner.dashboard', 'active' => 'owner.*'];
+            $adminLinks = [
+                ['label' => 'Dashboard', 'route' => 'owner.dashboard', 'active' => 'owner.dashboard', 'icon' => 'dashboard', 'badge' => null],
+                ['label' => 'Reservations', 'route' => 'owner.reservations', 'active' => 'owner.reservations*', 'icon' => 'calendar', 'badge' => $pendingRes > 0 ? (string) $pendingRes : null],
+                ['label' => 'Management', 'route' => 'owner.manage', 'active' => 'owner.manage', 'icon' => 'sliders', 'badge' => null],
+                ['label' => 'Reports', 'route' => 'owner.reports', 'active' => 'owner.reports*', 'icon' => 'receipt', 'badge' => null],
+                ['label' => 'Audit Logs', 'route' => 'owner.audit-logs', 'active' => 'owner.audit-logs', 'icon' => 'shield', 'badge' => null],
+            ];
         }
 
-        if ($user->hasRole('cashier', 'owner')) {
-            $links[] = ['label' => 'Cashier & POS', 'route' => 'cashier.pos', 'active' => 'cashier.*'];
-        }
+        $cashierLinks = [
+            ['label' => 'POS', 'route' => 'cashier.pos', 'active' => 'cashier.pos', 'icon' => 'pos', 'badge' => null],
+            ['label' => 'Table Matrix', 'route' => 'cashier.matrix', 'active' => 'cashier.matrix', 'icon' => 'grid', 'badge' => null],
+            ['label' => 'Inventory / Stock', 'route' => 'cashier.stock', 'active' => 'cashier.stock', 'icon' => 'box', 'badge' => $lowStock > 0 ? (string) $lowStock : null],
+            ['label' => 'Customer', 'route' => 'cashier.receipts.index', 'active' => 'cashier.receipts.*', 'icon' => 'receipt', 'badge' => null],
+        ];
 
-        if ($user->hasRole('kitchen_chief', 'owner')) {
-            $links[] = ['label' => 'Kitchen Display', 'route' => 'kitchen.display', 'active' => 'kitchen.*'];
-        }
+        $kitchenLinks = [
+            ['label' => 'Kitchen Display', 'route' => 'kitchen.display', 'active' => 'kitchen.display', 'icon' => 'flame', 'badge' => $preparingKitchen > 0 ? (string) $preparingKitchen : null],
+            ['label' => 'Kitchen Stock', 'route' => 'kitchen.stock', 'active' => 'kitchen.stock', 'icon' => 'box', 'badge' => null],
+        ];
 
         return [
-            'links' => $links,
-            'shiftDate' => Shift::today(),
+            'isOwner' => $user->isOwner(),
+            'canCashier' => $user->hasRole('cashier', 'owner'),
+            'canKitchen' => $user->hasRole('kitchen_chief', 'owner'),
+            'adminLinks' => $adminLinks,
+            'cashierLinks' => $cashierLinks,
+            'kitchenLinks' => $kitchenLinks,
+            'cashierActive' => request()->routeIs('cashier.*'),
+            'kitchenActive' => request()->routeIs('kitchen.*'),
         ];
     }
 }; ?>
 
-<nav x-data="{ open: false }" class="no-print sticky top-0 z-40 border-b border-sage bg-white/95 backdrop-blur">
-    <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div class="flex h-16 items-center justify-between gap-4">
-            <div class="flex items-center gap-6">
-                <a href="{{ auth()->user()->homeUrl() }}" wire:navigate class="flex items-center gap-2.5">
-                    <x-application-logo class="h-9 w-9 shadow-sm rounded-full" />
-                    <div class="leading-tight">
-                        <span class="block text-base font-semibold tracking-tight text-forest">Hub 97</span>
-                        <span class="block text-[11px] font-medium text-charcoal/55">Billiards · POS · Inventory</span>
-                    </div>
-                </a>
+<div
+    x-data="{
+        cashierOpen: {{ $cashierActive ? 'true' : 'false' }},
+        kitchenOpen: {{ $kitchenActive ? 'true' : 'false' }}
+    }"
+    class="no-print"
+>
+    <!-- Mobile Drawer Backdrop -->
+    <div
+        x-cloak
+        x-show="sidebarOpen"
+        @click="sidebarOpen = false"
+        class="fixed inset-0 z-40 bg-charcoal/40 lg:hidden"
+    ></div>
 
-                <div class="hidden h-6 w-px bg-sage sm:block"></div>
-
-                <div class="hidden items-center gap-1.5 sm:flex">
-                    @foreach ($links as $link)
-                        <x-nav-link :href="route($link['route'])" :active="request()->routeIs($link['active'])" wire:navigate.hover>
-                            {{ $link['label'] }}
-                        </x-nav-link>
-                    @endforeach
+    <!-- Permanent Desktop Sidebar + Mobile Slide-Over -->
+    <aside
+        :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'"
+        class="fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-sage bg-white transition-transform duration-200 ease-out"
+    >
+        <!-- Brand Header -->
+        <div class="flex h-16 items-center justify-between border-b border-sage px-5">
+            <a href="{{ auth()->user()->homeUrl() }}" wire:navigate class="flex items-center gap-2.5">
+                <x-application-logo class="h-8 w-8 rounded-full shadow-sm" />
+                <div class="leading-tight">
+                    <span class="block text-base font-semibold tracking-tight text-forest">Hub 97</span>
+                    <span class="block text-[11px] font-medium text-charcoal/55">{{ auth()->user()->role->label() }}</span>
                 </div>
-            </div>
+            </a>
 
-            <div class="hidden items-center gap-3 sm:flex">
-                <div class="flex items-center gap-2 rounded-lg border border-sage bg-surface/80 px-3 py-1.5 text-xs text-charcoal/80">
-                    <span class="inline-block h-2 w-2 rounded-full bg-selected"></span>
-                    <span class="font-semibold text-forest">Shift</span>
-                    <span class="font-medium tabular-nums">{{ $shiftDate->format('D, M j, Y') }}</span>
-                    <span class="hidden text-charcoal/35 lg:inline">|</span>
-                    <span class="hidden tabular-nums text-charcoal/65 lg:inline">3:00 PM – 1:00 AM</span>
-                </div>
-
-                <x-dropdown align="right" width="48">
-                    <x-slot name="trigger">
-                        <button class="flex items-center gap-2.5 rounded-lg border border-sage bg-white px-2.5 py-1.5 text-sm shadow-sm transition hover:border-pine">
-                            <span class="flex h-7 w-7 items-center justify-center rounded-full bg-forest text-xs font-semibold text-white">{{ auth()->user()->initials() }}</span>
-                            <span class="text-left leading-tight">
-                                <span class="block text-xs font-semibold text-charcoal" x-data="{{ json_encode(['name' => auth()->user()->name]) }}" x-text="name" x-on:profile-updated.window="name = $event.detail.name"></span>
-                                <span class="block text-[11px] text-charcoal/55">{{ auth()->user()->role->label() }}</span>
-                            </span>
-                            <svg class="h-4 w-4 text-charcoal/45" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
-                        </button>
-                    </x-slot>
-
-                    <x-slot name="content">
-                        <x-dropdown-link :href="route('profile')" wire:navigate>
-                            {{ __('Profile Settings') }}
-                        </x-dropdown-link>
-
-                        <button wire:click="logout" class="w-full text-start">
-                            <x-dropdown-link>
-                                {{ __('Log Out') }}
-                            </x-dropdown-link>
-                        </button>
-                    </x-slot>
-                </x-dropdown>
-            </div>
-
-            <button @click="open = ! open" class="inline-flex items-center justify-center rounded-lg border border-sage bg-white p-2 text-charcoal/70 transition hover:bg-surface sm:hidden" aria-label="Toggle navigation">
-                <svg class="h-5 w-5" stroke="currentColor" fill="none" viewBox="0 0 24 24">
-                    <path :class="{'hidden': open, 'inline-flex': ! open }" class="inline-flex" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4 6h16M4 12h16M4 18h16" />
-                    <path :class="{'hidden': ! open, 'inline-flex': open }" class="hidden" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12" />
-                </svg>
+            <button type="button" @click="sidebarOpen = false" class="rounded-lg p-1.5 text-charcoal/60 hover:bg-surface lg:hidden" aria-label="Close sidebar">
+                ✕
             </button>
         </div>
-    </div>
 
-    <div x-cloak x-show="open" class="border-t border-sage bg-white sm:hidden">
-        <div class="space-y-1 px-4 py-3">
-            @foreach ($links as $link)
-                <x-responsive-nav-link :href="route($link['route'])" :active="request()->routeIs($link['active'])" wire:navigate>
-                    {{ $link['label'] }}
-                </x-responsive-nav-link>
-            @endforeach
+        <!-- Role Navigation -->
+        <div class="flex-1 space-y-4 overflow-y-auto px-3 py-5">
+            @if ($isOwner)
+                <div>
+                    <div class="px-3 text-[11px] font-semibold uppercase tracking-wider text-charcoal/45">Administration</div>
+                    <nav class="mt-2 space-y-1">
+                        @foreach ($adminLinks as $item)
+                            @php $isActive = request()->routeIs($item['active']); @endphp
+                            <a
+                                href="{{ route($item['route']) }}"
+                                wire:navigate.hover
+                                @click="sidebarOpen = false"
+                                @class([
+                                    'flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $isActive,
+                                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! $isActive,
+                                ])
+                            >
+                                <span class="flex items-center gap-3">
+                                    @include('livewire.layout.partials.nav-icon', ['icon' => $item['icon']])
+                                    <span>{{ $item['label'] }}</span>
+                                </span>
+                                @if ($item['badge'])
+                                    <span @class(['rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums', 'bg-white/20 text-white' => $isActive, 'bg-amber/30 text-charcoal' => ! $isActive])>{{ $item['badge'] }}</span>
+                                @endif
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+
+                <!-- Collapsible Cashier Operations Dropdown -->
+                <div class="border-t border-sage pt-3">
+                    <button
+                        type="button"
+                        @click="cashierOpen = !cashierOpen"
+                        class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold uppercase tracking-wider text-charcoal/65 transition hover:bg-surface hover:text-forest"
+                    >
+                        <span>Cashier Operations</span>
+                        <svg :class="cashierOpen ? 'rotate-180' : ''" class="h-4 w-4 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                        </svg>
+                    </button>
+
+                    <nav x-cloak x-show="cashierOpen" class="mt-1.5 space-y-1 pl-1">
+                        @foreach ($cashierLinks as $item)
+                            @php $isActive = request()->routeIs($item['active']); @endphp
+                            <a
+                                href="{{ route($item['route']) }}"
+                                wire:navigate.hover
+                                @click="sidebarOpen = false"
+                                @class([
+                                    'flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $isActive,
+                                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! $isActive,
+                                ])
+                            >
+                                <span class="flex items-center gap-3">
+                                    @include('livewire.layout.partials.nav-icon', ['icon' => $item['icon']])
+                                    <span>{{ $item['label'] }}</span>
+                                </span>
+                                @if ($item['badge'])
+                                    <span @class(['rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums', 'bg-white/20 text-white' => $isActive, 'bg-amber/30 text-charcoal' => ! $isActive])>{{ $item['badge'] }}</span>
+                                @endif
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+
+                <!-- Collapsible Kitchen Operations Dropdown -->
+                <div class="border-t border-sage pt-3">
+                    <button
+                        type="button"
+                        @click="kitchenOpen = !kitchenOpen"
+                        class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold uppercase tracking-wider text-charcoal/65 transition hover:bg-surface hover:text-forest"
+                    >
+                        <span>Kitchen Operations</span>
+                        <svg :class="kitchenOpen ? 'rotate-180' : ''" class="h-4 w-4 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                        </svg>
+                    </button>
+
+                    <nav x-cloak x-show="kitchenOpen" class="mt-1.5 space-y-1 pl-1">
+                        @foreach ($kitchenLinks as $item)
+                            @php $isActive = request()->routeIs($item['active']); @endphp
+                            <a
+                                href="{{ route($item['route']) }}"
+                                wire:navigate.hover
+                                @click="sidebarOpen = false"
+                                @class([
+                                    'flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $isActive,
+                                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! $isActive,
+                                ])
+                            >
+                                <span class="flex items-center gap-3">
+                                    @include('livewire.layout.partials.nav-icon', ['icon' => $item['icon']])
+                                    <span>{{ $item['label'] }}</span>
+                                </span>
+                                @if ($item['badge'])
+                                    <span @class(['rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums', 'bg-white/20 text-white' => $isActive, 'bg-amber/30 text-charcoal' => ! $isActive])>{{ $item['badge'] }}</span>
+                                @endif
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+            @elseif ($canCashier)
+                <div>
+                    <div class="px-3 text-[11px] font-semibold uppercase tracking-wider text-charcoal/45">Cashier Workspace</div>
+                    <nav class="mt-2 space-y-1">
+                        @foreach ($cashierLinks as $item)
+                            @php $isActive = request()->routeIs($item['active']); @endphp
+                            <a
+                                href="{{ route($item['route']) }}"
+                                wire:navigate.hover
+                                @click="sidebarOpen = false"
+                                @class([
+                                    'flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $isActive,
+                                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! $isActive,
+                                ])
+                            >
+                                <span class="flex items-center gap-3">
+                                    @include('livewire.layout.partials.nav-icon', ['icon' => $item['icon']])
+                                    <span>{{ $item['label'] }}</span>
+                                </span>
+                                @if ($item['badge'])
+                                    <span @class(['rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums', 'bg-white/20 text-white' => $isActive, 'bg-amber/30 text-charcoal' => ! $isActive])>{{ $item['badge'] }}</span>
+                                @endif
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+            @elseif ($canKitchen)
+                <div>
+                    <div class="px-3 text-[11px] font-semibold uppercase tracking-wider text-charcoal/45">Kitchen Workspace</div>
+                    <nav class="mt-2 space-y-1">
+                        @foreach ($kitchenLinks as $item)
+                            @php $isActive = request()->routeIs($item['active']); @endphp
+                            <a
+                                href="{{ route($item['route']) }}"
+                                wire:navigate.hover
+                                @click="sidebarOpen = false"
+                                @class([
+                                    'flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $isActive,
+                                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! $isActive,
+                                ])
+                            >
+                                <span class="flex items-center gap-3">
+                                    @include('livewire.layout.partials.nav-icon', ['icon' => $item['icon']])
+                                    <span>{{ $item['label'] }}</span>
+                                </span>
+                                @if ($item['badge'])
+                                    <span @class(['rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums', 'bg-white/20 text-white' => $isActive, 'bg-amber/30 text-charcoal' => ! $isActive])>{{ $item['badge'] }}</span>
+                                @endif
+                            </a>
+                        @endforeach
+                    </nav>
+                </div>
+            @endif
         </div>
 
-        <div class="border-t border-sage px-4 py-3">
-            <div class="font-medium text-charcoal">{{ auth()->user()->name }}</div>
-            <div class="text-xs text-charcoal/60">{{ auth()->user()->role->label() }} · Shift {{ $shiftDate->format('M j, Y') }}</div>
+        <!-- Account Footer -->
+        <div class="space-y-1 border-t border-sage p-3">
+            <a
+                href="{{ route('profile') }}"
+                wire:navigate.hover
+                @click="sidebarOpen = false"
+                @class([
+                    'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition',
+                    'bg-forest text-white' => request()->routeIs('profile'),
+                    'text-charcoal/80 hover:bg-surface hover:text-forest' => ! request()->routeIs('profile'),
+                ])
+            >
+                <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.121 17.804A9 9 0 1118.879 6.196M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                <span>Profile</span>
+            </a>
 
-            <div class="mt-3 space-y-1">
-                <x-responsive-nav-link :href="route('profile')" wire:navigate>
-                    {{ __('Profile Settings') }}
-                </x-responsive-nav-link>
-
-                <button wire:click="logout" class="w-full text-start">
-                    <x-responsive-nav-link>
-                        {{ __('Log Out') }}
-                    </x-responsive-nav-link>
-                </button>
-            </div>
+            <button
+                type="button"
+                wire:click="logout"
+                class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium text-charcoal/75 transition hover:bg-red-50 hover:text-red-700"
+            >
+                <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                <span>Logout</span>
+            </button>
         </div>
-    </div>
-</nav>
+    </aside>
+</div>

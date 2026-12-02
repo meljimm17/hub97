@@ -22,7 +22,61 @@ use Illuminate\Validation\ValidationException;
 class KitchenService
 {
     /**
-     * Mark a single confirmed kitchen order item as Served.
+     * Step 1 on Kitchen Display: Mark a dish as actively being prepared (unlocks Serve).
+     */
+    public function markItemPrepared(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($item, $now): OrderItem {
+            /** @var OrderItem $lockedItem */
+            $lockedItem = OrderItem::query()->with('order')->lockForUpdate()->findOrFail($item->id);
+
+            if ($lockedItem->station !== Station::Kitchen) {
+                throw ValidationException::withMessages(['order_item' => 'Only kitchen items can be prepared from the kitchen display.']);
+            }
+
+            if ($lockedItem->order->status !== OrderStatus::Confirmed) {
+                throw ValidationException::withMessages(['order_item' => 'Cannot prepare an item from a voided or unconfirmed order.']);
+            }
+
+            if ($lockedItem->prepared_at === null) {
+                $lockedItem->update(['prepared_at' => $now]);
+            }
+
+            return $lockedItem->fresh();
+        });
+    }
+
+    /**
+     * Mark all kitchen items in an order round as actively being prepared (unlocks Serve All).
+     */
+    public function markOrderPrepared(Order $order, ?DateTimeInterface $now = null): int
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($order, $now): int {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+
+            if ($lockedOrder->status !== OrderStatus::Confirmed) {
+                throw ValidationException::withMessages(['order' => 'Only confirmed order rounds can be prepared.']);
+            }
+
+            return OrderItem::query()
+                ->where('order_id', $lockedOrder->id)
+                ->where('station', Station::Kitchen->value)
+                ->where('kitchen_status', KitchenStatus::Preparing->value)
+                ->whereNull('prepared_at')
+                ->update([
+                    'prepared_at' => $now,
+                    'updated_at' => $now,
+                ]);
+        });
+    }
+
+    /**
+     * Step 2 on Kitchen Display: Mark a confirmed kitchen order item as Served (notifies Cashier).
      */
     public function markItemServed(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
     {
@@ -45,6 +99,7 @@ class KitchenService
             }
 
             $lockedItem->update([
+                'prepared_at' => $lockedItem->prepared_at ?? $now,
                 'kitchen_status' => KitchenStatus::Served,
                 'served_at' => $now,
             ]);
@@ -54,7 +109,7 @@ class KitchenService
     }
 
     /**
-     * Mark all remaining preparing kitchen items in an order round as Served.
+     * Mark all remaining preparing kitchen items in an order round as Served (notifies Cashier).
      */
     public function markOrderServed(Order $order, ?DateTimeInterface $now = null): int
     {
@@ -73,11 +128,24 @@ class KitchenService
                 ->where('station', Station::Kitchen->value)
                 ->where('kitchen_status', KitchenStatus::Preparing->value)
                 ->update([
+                    'prepared_at' => DB::raw('COALESCE(prepared_at, CURRENT_TIMESTAMP)'),
                     'kitchen_status' => KitchenStatus::Served->value,
                     'served_at' => $now,
                     'updated_at' => $now,
                 ]);
         });
+    }
+
+    /**
+     * Cashier acknowledges that a served kitchen dish has been picked up / delivered to the table.
+     */
+    public function acknowledgePickup(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        $item->update(['picked_up_at' => $now]);
+
+        return $item->fresh();
     }
 
     /**

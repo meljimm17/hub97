@@ -7,6 +7,8 @@ use App\Enums\ReservationStatus;
 use App\Enums\TabStatus;
 use App\Enums\WaitingListStatus;
 use App\Models\BilliardTable;
+use App\Models\InventoryItem;
+use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\Receipt;
@@ -246,5 +248,67 @@ class CashierVoltBoardsTest extends TestCase
         $this->actingAs($cashier)->get('/cashier/matrix')->assertOk();
 
         Cache::flush();
+    }
+
+    public function test_barista_can_add_ml_ingredient_create_coffee_recipe_and_auto_deduct_on_pos_order(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $beans = InventoryItem::query()->where('name', 'Arabica Espresso Beans')->firstOrFail();
+        $milk = InventoryItem::query()->where('name', 'Fresh Whole Milk')->firstOrFail();
+        $beansBefore = (float) $beans->stock_qty;
+        $milkBefore = (float) $milk->stock_qty;
+
+        $stockBoard = Volt::test('cashier.stock-board')
+            ->set('newIngName', 'Vanilla Syrup')
+            ->set('newIngUnit', 'ml')
+            ->set('newIngQty', '750')
+            ->set('newIngMin', '150')
+            ->call('createBarIngredient')
+            ->assertHasNoErrors();
+
+        $syrup = InventoryItem::query()->where('name', 'Vanilla Syrup')->firstOrFail();
+        $this->assertSame('ml', $syrup->unit);
+        $this->assertSame('750.000', $syrup->stock_qty);
+
+        $barCat = MenuCategory::query()->where('name', 'Coffee & Non-Alcoholic')->firstOrFail();
+
+        $stockBoard
+            ->set('drinkCategoryId', $barCat->id)
+            ->set('drinkName', 'Iced Vanilla Latte')
+            ->set('drinkPrice', '155')
+            ->set('recipeRows', [
+                ['inventory_item_id' => $beans->id, 'quantity' => '18'],
+                ['inventory_item_id' => $milk->id, 'quantity' => '180'],
+                ['inventory_item_id' => $syrup->id, 'quantity' => '15'],
+            ])
+            ->call('saveCoffeeRecipe')
+            ->assertHasNoErrors();
+
+        $alcoholicCat = MenuCategory::query()->where('name', 'Alcoholic Drinks')->firstOrFail();
+
+        $stockBoard
+            ->set('drinkCategoryId', $alcoholicCat->id)
+            ->set('drinkName', 'Craft Lager Bottle')
+            ->set('drinkPrice', '160')
+            ->set('recipeRows', [])
+            ->call('saveCoffeeRecipe')
+            ->assertHasNoErrors();
+
+        $craftLager = MenuItem::query()->where('name', 'Craft Lager Bottle')->firstOrFail();
+        $this->assertCount(0, $craftLager->menuIngredients);
+
+        $latte = MenuItem::query()->where('name', 'Iced Vanilla Latte')->firstOrFail();
+
+        // Order 1 Iced Vanilla Latte in POS -> deducts 18g beans, 180ml milk, 15ml syrup
+        $pos = Volt::test('cashier.pos-board')
+            ->call('createCounterTabQuick', 'Barista Guest')
+            ->call('submitDraftRound', [$latte->id => 1])
+            ->assertHasNoErrors();
+
+        $this->assertEqualsWithDelta($beansBefore - 18.0, (float) $beans->fresh()->stock_qty, 0.001);
+        $this->assertEqualsWithDelta($milkBefore - 180.0, (float) $milk->fresh()->stock_qty, 0.001);
+        $this->assertEqualsWithDelta(735.0, (float) $syrup->fresh()->stock_qty, 0.001);
     }
 }

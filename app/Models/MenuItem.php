@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'description',
     'image_path',
     'is_active',
+    'is_archived',
     'sort_order',
 ])]
 class MenuItem extends Model
@@ -23,6 +24,7 @@ class MenuItem extends Model
         return [
             'price' => 'decimal:2',
             'is_active' => 'boolean',
+            'is_archived' => 'boolean',
             'sort_order' => 'integer',
         ];
     }
@@ -74,7 +76,7 @@ class MenuItem extends Model
      */
     public function isSoldOut(): bool
     {
-        if (! $this->is_active) {
+        if (! $this->is_active || $this->is_archived) {
             return true;
         }
 

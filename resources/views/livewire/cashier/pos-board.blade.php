@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\KitchenStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\ReservationStatus;
@@ -10,11 +11,13 @@ use App\Models\BilliardTable;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Reservation;
 use App\Models\ReservationSlot;
 use App\Models\Tab;
 use App\Models\TableSession;
 use App\Services\BillingService;
+use App\Services\KitchenService;
 use App\Services\PosOrderService;
 use App\Services\TableMatrixService;
 use App\Services\TableSessionService;
@@ -270,6 +273,41 @@ new class extends Component
         $this->flashBanner = "Stopped timer for {$stopped->customer_name}. Ready for checkout.";
     }
 
+    public function acknowledgeKitchenPickup(int $orderItemId, KitchenService $kitchenService): void
+    {
+        $item = OrderItem::query()->findOrFail($orderItemId);
+        $kitchenService->acknowledgePickup($item);
+    }
+
+    public function acknowledgeAllPickups(KitchenService $kitchenService): void
+    {
+        $items = OrderItem::query()
+            ->where('station', Station::Kitchen->value)
+            ->where('kitchen_status', KitchenStatus::Served->value)
+            ->whereNull('picked_up_at')
+            ->whereHas('order', fn ($q) => $q->where('status', OrderStatus::Confirmed->value)
+                ->whereHas('tab', fn ($tq) => $tq->where('status', TabStatus::Open->value)))
+            ->get();
+
+        foreach ($items as $item) {
+            $kitchenService->acknowledgePickup($item);
+        }
+    }
+
+    public function prepareBarItem(int $orderItemId, PosOrderService $posService): void
+    {
+        $item = OrderItem::query()->findOrFail($orderItemId);
+        $updated = $posService->markBarItemPrepared($item);
+        $this->flashBanner = "Started preparing {$updated->quantity}× {$updated->name} (Bar). Serve is now unlocked.";
+    }
+
+    public function serveBarItem(int $orderItemId, PosOrderService $posService): void
+    {
+        $item = OrderItem::query()->findOrFail($orderItemId);
+        $updated = $posService->markBarItemServed($item);
+        $this->flashBanner = "Marked {$updated->quantity}× {$updated->name} (Bar) as Served.";
+    }
+
     public function openCounterModal(): void
     {
         $this->showCounterTabModal = true;
@@ -471,6 +509,7 @@ new class extends Component
         $menuItems = MenuItem::query()
             ->with(['menuIngredients.inventoryItem'])
             ->where('is_active', true)
+            ->where('is_archived', false)
             ->orderBy('menu_category_id')
             ->orderBy('sort_order')
             ->get()
@@ -501,6 +540,25 @@ new class extends Component
             ];
         }
 
+        $readyToServeItems = OrderItem::query()
+            ->with(['order.tab.tableSession.segments.table'])
+            ->where('station', Station::Kitchen->value)
+            ->where('kitchen_status', KitchenStatus::Served->value)
+            ->whereNull('picked_up_at')
+            ->whereHas('order', fn ($q) => $q->where('status', OrderStatus::Confirmed->value)
+                ->whereHas('tab', fn ($tq) => $tq->where('status', TabStatus::Open->value)))
+            ->orderBy('served_at')
+            ->get();
+
+        $barPendingItems = OrderItem::query()
+            ->with(['order.tab.tableSession.segments.table'])
+            ->where('station', Station::Bar->value)
+            ->whereNull('served_at')
+            ->whereHas('order', fn ($q) => $q->where('status', OrderStatus::Confirmed->value)
+                ->whereHas('tab', fn ($tq) => $tq->where('status', TabStatus::Open->value)))
+            ->orderBy('id')
+            ->get();
+
         return [
             'shiftDate' => $shiftDate,
             'tables' => $tables,
@@ -514,21 +572,23 @@ new class extends Component
             'openTabs' => $openTabs,
             'selectedTab' => $selectedTab,
             'billingPreview' => $billingPreview,
+            'readyToServeItems' => $readyToServeItems,
+            'barPendingItems' => $barPendingItems,
         ];
     }
 }; ?>
 
 <div
-    x-on:round-confirmed.window="draftCart = {}; cartNotice = ''"
+    wire:poll.15s.visible
+    x-on:round-confirmed.window="draftCart = {}; cartNotice = ''; sessionStorage.removeItem('hub97_pos_draft')"
     x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
     x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
         activeCat: null,
         searchQuery: '',
-        catalog: @js($catalogJs),
-        hasOpenTab: @js($selectedTab !== null),
-        selectedTabId: @js($selectedTab?->id),
+        catalog: {},
+        selectedTabId: @entangle('selectedTabId'),
         draftCart: {},
         cartNotice: '',
 
@@ -552,11 +612,25 @@ new class extends Component
         checkoutModal: @entangle('showCheckoutModal'),
         payMethod: 'cash',
         isExact: true,
-        tenderedAmt: '{{ $billingPreview ? number_format($billingPreview['total_due'], 2, '.', '') : '0.00' }}',
+        tenderedAmt: '0.00',
         payRef: '',
 
         init() {
+            this.syncCatalog();
+            try {
+                const saved = sessionStorage.getItem('hub97_pos_draft');
+                if (saved) this.draftCart = JSON.parse(saved) || {};
+            } catch (e) {}
+            this.$watch('draftCart', (val) => {
+                try { sessionStorage.setItem('hub97_pos_draft', JSON.stringify(val || {})); } catch (e) {}
+            });
             setInterval(() => { this.nowUnix = Math.floor(Date.now() / 1000) }, 1000);
+        },
+        syncCatalog() {
+            const el = document.getElementById('pos-catalog-data');
+            if (el) {
+                try { this.catalog = JSON.parse(el.textContent || '{}'); } catch (e) {}
+            }
         },
         matchesFilter(itemId) {
             const item = this.catalog[itemId];
@@ -567,7 +641,7 @@ new class extends Component
         },
         tapItem(itemId) {
             this.cartNotice = '';
-            if (!this.hasOpenTab) {
+            if (! this.selectedTabId) {
                 this.counterModal = true;
                 this.cartNotice = 'Start a Walk-In table timer or open a Counter Tab first.';
                 return;
@@ -579,16 +653,18 @@ new class extends Component
                 this.cartNotice = `Only ${item.max} serving(s) of ${item.name} available in stock.`;
                 return;
             }
-            this.draftCart[itemId] = current + 1;
+            this.draftCart = { ...this.draftCart, [itemId]: current + 1 };
         },
         decItem(itemId) {
             this.cartNotice = '';
             const current = this.draftCart[itemId] || 0;
+            const next = { ...this.draftCart };
             if (current <= 1) {
-                delete this.draftCart[itemId];
+                delete next[itemId];
             } else {
-                this.draftCart[itemId] = current - 1;
+                next[itemId] = current - 1;
             }
+            this.draftCart = next;
         },
         draftLines() {
             return Object.entries(this.draftCart)
@@ -640,16 +716,116 @@ new class extends Component
             return this.formatPeso(closedAmount + segAmt);
         }
     }"
-    x-effect="catalog = @js($catalogJs); hasOpenTab = @js($selectedTab !== null); selectedTabId = @js($selectedTab?->id)"
+    x-effect="syncCatalog()"
     class="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-6"
 >
-    @if ($flashBanner)
-        <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
-            <div class="flex items-center gap-2.5">
-                <span class="inline-block h-2.5 w-2.5 rounded-full bg-selected"></span>
-                <span class="font-medium">{{ $flashBanner }}</span>
+    <script type="application/json" id="pos-catalog-data">@json($catalogJs)</script>
+    <x-flash-banner :message="$flashBanner" type="success" />
+
+    @if ($readyToServeItems->isNotEmpty())
+        <div class="mb-5 rounded-lg border-2 border-selected bg-selected/10 p-4 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <span class="inline-block h-3 w-3 animate-pulse rounded-full bg-selected"></span>
+                    <div>
+                        <h2 class="text-sm font-semibold text-forest">Food Ready to Serve ({{ $readyToServeItems->count() }})</h2>
+                        <p class="text-xs text-charcoal/75">Kitchen marked these dishes ready at the pass. Tap Picked Up once delivered to the table.</p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    wire:click="acknowledgeAllPickups"
+                    class="rounded-lg bg-forest px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-pine"
+                >
+                    Mark All Picked Up
+                </button>
             </div>
-            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
+
+            <div class="mt-3 flex flex-wrap gap-2">
+                @foreach ($readyToServeItems as $ready)
+                    @php
+                        $rTab = $ready->order?->tab;
+                        $rSeg = $rTab?->tableSession?->segments?->sortByDesc('id')->first();
+                        $rTarget = $rSeg?->table?->name ? "{$rSeg->table->name} · {$rTab->customer_name}" : ($rTab?->customer_name ?? 'Counter');
+                    @endphp
+                    <div class="flex items-center gap-2.5 rounded-lg border border-selected/40 bg-white px-3 py-2 text-xs shadow-xs">
+                        <div>
+                            <span class="font-bold text-forest">{{ $ready->quantity }}× {{ $ready->name }}</span>
+                            <span class="ml-1 text-charcoal/70">→ {{ $rTarget }}</span>
+                            @if ($ready->served_at)
+                                <span class="ml-1 text-[10px] tabular-nums text-charcoal/50">({{ $ready->served_at->format('g:i A') }})</span>
+                            @endif
+                        </div>
+                        <button
+                            type="button"
+                            wire:click="acknowledgeKitchenPickup({{ $ready->id }})"
+                            class="rounded-md bg-selected px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-forest"
+                        >
+                            Picked Up ✓
+                        </button>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    @endif
+
+    @if ($barPendingItems->isNotEmpty())
+        <div class="mb-5 rounded-lg border border-amber bg-amber/15 p-4 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-semibold text-forest">Bar &amp; Coffee Queue ({{ $barPendingItems->count() }})</h2>
+                    <p class="text-xs text-charcoal/70">Prepare drinks or espresso first to unlock Serve.</p>
+                </div>
+            </div>
+
+            <div class="mt-3 flex flex-wrap gap-2.5">
+                @foreach ($barPendingItems as $barItem)
+                    @php
+                        $bTab = $barItem->order?->tab;
+                        $bSeg = $bTab?->tableSession?->segments?->sortByDesc('id')->first();
+                        $bTarget = $bSeg?->table?->name ? "{$bSeg->table->name} · {$bTab->customer_name}" : ($bTab?->customer_name ?? 'Counter');
+                        $barPrepared = $barItem->prepared_at !== null;
+                    @endphp
+                    <div class="flex items-center gap-3 rounded-lg border border-sage bg-white px-3 py-2 text-xs shadow-xs">
+                        <div>
+                            <div class="font-semibold text-charcoal">{{ $barItem->quantity }}× {{ $barItem->name }}</div>
+                            <div class="text-[11px] text-charcoal/60">{{ $bTarget }}</div>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            @if (! $barPrepared)
+                                <button
+                                    type="button"
+                                    wire:click="prepareBarItem({{ $barItem->id }})"
+                                    class="rounded-md border border-amber bg-amber/25 px-2.5 py-1 text-[11px] font-semibold text-charcoal transition hover:bg-amber"
+                                >
+                                    Prepare
+                                </button>
+                            @else
+                                <span class="rounded-md border border-selected/30 bg-selected/15 px-2 py-1 text-[10px] font-semibold text-selected">
+                                    Preparing ✓
+                                </span>
+                            @endif
+
+                            <button
+                                type="button"
+                                wire:click="serveBarItem({{ $barItem->id }})"
+                                @disabled(! $barPrepared)
+                                @class([
+                                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition',
+                                    'bg-forest text-white hover:bg-pine' => $barPrepared,
+                                    'cursor-not-allowed border border-sage bg-canvas text-charcoal/40' => ! $barPrepared,
+                                ])
+                            >
+                                @if (! $barPrepared)
+                                    <svg class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 11h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2z" /></svg>
+                                @endif
+                                <span>Serve</span>
+                            </button>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
         </div>
     @endif
 
@@ -663,7 +839,7 @@ new class extends Component
             <div>
                 <h1 class="text-lg font-semibold tracking-tight text-forest">Billiard Floor — Live Timers</h1>
                 <p class="text-xs text-charcoal/60">
-                    Per-minute prorating (`minutes × rate / 60`) · Zero segment erasures on table transfer
+                    Per-minute prorating (minutes × rate / 60) · Zero segment erasures on table transfer
                 </p>
             </div>
             <div class="flex items-center gap-2">
@@ -895,10 +1071,10 @@ new class extends Component
         @endif
     </section>
 
-    <!-- SECTION 2: SPLIT-SCREEN F&B POS + UNIFIED OPEN TAB -->
-    <section id="fnb-pos-section" class="mt-8 grid scroll-mt-20 items-start gap-6 lg:grid-cols-12">
+    <!-- SECTION 2: SPLIT-SCREEN F&B POS + UNIFIED OPEN TAB (side-by-side on Tablet md+ & Desktop) -->
+    <section id="fnb-pos-section" class="mt-8 grid scroll-mt-20 items-start gap-5 md:grid-cols-12">
         <!-- LEFT: MENU & LIVE STOCK AVAILABILITY (0ms instant category & search filtering) -->
-        <div class="lg:col-span-7">
+        <div class="min-w-0 md:col-span-7">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
@@ -917,7 +1093,7 @@ new class extends Component
                 </div>
 
                 <!-- Instant 0ms Category Filter Pills -->
-                <div class="mt-3.5 flex gap-1.5 overflow-x-auto pb-1">
+                <div class="mt-3.5 flex flex-wrap gap-1.5">
                     <button
                         type="button"
                         @click="activeCat = null"
@@ -947,7 +1123,7 @@ new class extends Component
                 @enderror
 
                 <!-- Menu Grid -->
-                <div class="mt-4 grid gap-3 sm:grid-cols-2">
+                <div class="mt-4 grid gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
                     @foreach ($menuItems as $item)
                         @php
                             $soldOut = $item->isSoldOut();
@@ -984,13 +1160,6 @@ new class extends Component
                                 </span>
 
                                 <div class="flex items-center gap-1.5">
-                                    <span
-                                        x-cloak
-                                        x-show="(draftCart[{{ $item->id }}] || 0) > 0"
-                                        x-text="(draftCart[{{ $item->id }}] || 0) + ' in round'"
-                                        class="rounded bg-forest px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white"
-                                    ></span>
-
                                     @if ($soldOut)
                                         <span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800" title="{{ implode(', ', $depletedNames) }}">
                                             Sold Out
@@ -1024,7 +1193,7 @@ new class extends Component
         </div>
 
         <!-- RIGHT: UNIFIED OPEN TAB & BILLING -->
-        <div id="open-tab-panel" class="scroll-mt-20 lg:sticky lg:top-20 lg:col-span-5">
+        <div id="open-tab-panel" class="min-w-0 scroll-mt-20 md:sticky md:top-20 md:col-span-5 md:max-h-[calc(100vh-6rem)] md:overflow-y-auto">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex items-center justify-between gap-2">
                     <div>
@@ -1100,7 +1269,6 @@ new class extends Component
                                 <span class="text-xs font-semibold uppercase tracking-wide text-forest">New Order Round (Draft)</span>
                                 <button
                                     type="button"
-                                    x-cloak
                                     x-show="draftLines().length > 0"
                                     @click="draftCart = {}; cartNotice = ''"
                                     class="text-xs text-charcoal/50 hover:text-red-700"
@@ -1111,7 +1279,7 @@ new class extends Component
                                 Tap any available dish or drink on the left to build a round instantaneously.
                             </p>
 
-                            <div x-cloak x-show="draftLines().length > 0">
+                            <div x-show="draftLines().length > 0">
                                 <div class="mt-3 divide-y divide-sage">
                                     <template x-for="line in draftLines()" :key="line.id">
                                         <div class="py-2 first:pt-0 last:pb-0">
@@ -1193,6 +1361,10 @@ new class extends Component
                                                             @if ($oi->kitchen_status)
                                                                 <span class="ml-1 rounded border border-sage bg-white px-1.5 py-0.5 text-[10px] text-charcoal/65">
                                                                     {{ $oi->kitchen_status->label() }}
+                                                                </span>
+                                                            @elseif ($oi->station === Station::Bar)
+                                                                <span class="ml-1 rounded border border-sage bg-white px-1.5 py-0.5 text-[10px] text-charcoal/65">
+                                                                    {{ $oi->served_at ? 'Served ✓' : ($oi->prepared_at ? 'Preparing' : 'Bar Queue') }}
                                                                 </span>
                                                             @endif
                                                         </span>
@@ -1490,8 +1662,8 @@ new class extends Component
     <!-- TABLET PORTRAIT & MOBILE QUICK-JUMP BAR -->
     <div
         x-cloak
-        x-show="hasOpenTab && draftLines().length > 0"
-        class="no-print fixed inset-x-0 bottom-0 z-30 border-t border-sage bg-white/95 px-4 py-3 shadow-sm backdrop-blur lg:hidden"
+        x-show="selectedTabId && draftLines().length > 0"
+        class="no-print fixed inset-x-0 bottom-0 z-30 border-t border-sage bg-white/95 px-4 py-3 shadow-sm backdrop-blur md:hidden"
     >
         <div class="mx-auto flex max-w-2xl items-center justify-between gap-3">
             <div class="text-xs">
