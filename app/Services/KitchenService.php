@@ -188,4 +188,73 @@ class KitchenService
             return $receiving->load(['items.inventoryItem', 'receiver']);
         });
     }
+
+    /**
+     * Register a new raw kitchen ingredient (e.g., Chicken Wings in pcs, Beef Chuck in kg, Fresh Egg in pcs).
+     */
+    public function createRawIngredient(
+        User $staff,
+        string $name,
+        string $unit,
+        float $initialQty,
+        float $minQty,
+        ?float $unitCost = null,
+        ?DateTimeInterface $now = null,
+    ): InventoryItem {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+        $cleanName = trim($name);
+
+        if ($cleanName === '') {
+            throw ValidationException::withMessages(['name' => 'Enter the raw ingredient name.']);
+        }
+
+        if (InventoryItem::query()->whereRaw('LOWER(name) = ?', [strtolower($cleanName)])->exists()) {
+            throw ValidationException::withMessages(['name' => "Raw ingredient \"{$cleanName}\" already exists."]);
+        }
+
+        return DB::transaction(function () use ($staff, $cleanName, $unit, $initialQty, $minQty, $unitCost, $now): InventoryItem {
+            $qty = max(0.0, round($initialQty, 3));
+            $min = max(0.0, round($minQty, 3));
+
+            $item = InventoryItem::query()->create([
+                'name' => $cleanName,
+                'station' => Station::Kitchen,
+                'unit' => $unit,
+                'stock_qty' => $qty,
+                'min_qty' => $min,
+                'unit_cost' => $unitCost,
+            ]);
+
+            if ($qty > 0) {
+                $shiftDate = Shift::dateFor($now)->toDateString();
+                $receiving = SupplyReceiving::query()->create([
+                    'receiving_no' => SupplyReceiving::generateNumber($shiftDate),
+                    'shift_date' => $shiftDate,
+                    'received_by' => $staff->id,
+                    'supplier' => 'Initial Raw Stock',
+                    'received_at' => $now,
+                ]);
+
+                $receiving->items()->create([
+                    'inventory_item_id' => $item->id,
+                    'quantity' => $qty,
+                    'unit_cost' => $unitCost,
+                ]);
+
+                StockMovement::query()->create([
+                    'inventory_item_id' => $item->id,
+                    'type' => StockMovementType::Receiving,
+                    'quantity' => $qty,
+                    'balance_after' => $qty,
+                    'reference_type' => $receiving->getMorphClass(),
+                    'reference_id' => $receiving->id,
+                    'shift_date' => $shiftDate,
+                    'user_id' => $staff->id,
+                    'notes' => "{$receiving->receiving_no} · New raw ingredient",
+                ]);
+            }
+
+            return $item;
+        });
+    }
 }

@@ -20,21 +20,41 @@ class MenuAndInventorySeeder extends Seeder
         DB::transaction(function (): void {
             $shiftDate = Shift::today()->toDateString();
 
+            // Migrate legacy Phase 2 names to raw-ingredient names/units if present (idempotent, non-destructive)
+            $renames = [
+                'Whole Chicken Cut' => ['name' => 'Whole Chicken', 'unit' => 'kg'],
+                'Chicken Wings Pack' => ['name' => 'Chicken Wings', 'unit' => 'pcs', 'stock_qty' => 60.000, 'min_qty' => 18.000, 'unit_cost' => 14.00],
+                'Butter & Garlic Glaze' => ['name' => 'Butter', 'unit' => 'g'],
+                'Pork Maskara (Sisig Mix)' => ['name' => 'Pork Maskara (Sisig)', 'unit' => 'kg'],
+                'Beef Burger Patty' => ['name' => 'Beef Chuck / Brisket', 'unit' => 'kg', 'stock_qty' => 5.000, 'min_qty' => 1.500, 'unit_cost' => 390.00],
+                'Steamed Jasmine Rice' => ['name' => 'Uncooked Jasmine Rice', 'unit' => 'kg', 'stock_qty' => 25.000, 'min_qty' => 5.000, 'unit_cost' => 58.00],
+                'Crispy Pork Chicharon Pack' => ['name' => 'Crispy Pork Chicharon', 'unit' => 'kg', 'stock_qty' => 3.000, 'min_qty' => 0.800, 'unit_cost' => 360.00],
+            ];
+
+            foreach ($renames as $oldName => $newData) {
+                $old = InventoryItem::query()->where('name', $oldName)->first();
+                if ($old !== null && ! InventoryItem::query()->where('name', $newData['name'])->exists()) {
+                    $old->update($newData);
+                }
+            }
+
             $inventoryBlueprint = [
-                // Kitchen ingredients
-                ['name' => 'Whole Chicken Cut', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 8.000, 'min_qty' => 2.000, 'unit_cost' => 210.00],
-                ['name' => 'Chicken Wings Pack', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 6.000, 'min_qty' => 1.500, 'unit_cost' => 240.00],
-                ['name' => 'Butter & Garlic Glaze', 'station' => Station::Kitchen, 'unit' => 'g', 'stock_qty' => 1500.000, 'min_qty' => 300.000, 'unit_cost' => 0.45],
+                // Kitchen raw ingredients (pcs, kg, g, ml, L)
+                ['name' => 'Whole Chicken', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 8.000, 'min_qty' => 2.000, 'unit_cost' => 210.00],
+                ['name' => 'Chicken Wings', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 60.000, 'min_qty' => 18.000, 'unit_cost' => 14.00],
+                ['name' => 'Butter', 'station' => Station::Kitchen, 'unit' => 'g', 'stock_qty' => 1500.000, 'min_qty' => 300.000, 'unit_cost' => 0.45],
                 ['name' => 'Fresh Bangus / Tanigue', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 12.000, 'min_qty' => 4.000, 'unit_cost' => 140.00],
                 ['name' => 'Tuna Kinilaw Fillet', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 3.500, 'min_qty' => 1.000, 'unit_cost' => 380.00],
                 ['name' => 'Pork Liempo Belly', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 7.000, 'min_qty' => 2.000, 'unit_cost' => 310.00],
                 ['name' => 'Lumpiang Shanghai Roll', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 80.000, 'min_qty' => 20.000, 'unit_cost' => 9.00],
                 ['name' => 'Meltique Beef Ribeye (200g)', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 5.000, 'min_qty' => 3.000, 'unit_cost' => 260.00],
+                ['name' => 'Beef Chuck / Brisket', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 5.000, 'min_qty' => 1.500, 'unit_cost' => 390.00],
                 ['name' => 'Mixed Highland Vegetables', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 5.000, 'min_qty' => 1.500, 'unit_cost' => 120.00],
-                ['name' => 'Pork Maskara (Sisig Mix)', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 4.500, 'min_qty' => 1.500, 'unit_cost' => 280.00],
-                ['name' => 'Beef Burger Patty', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 18.000, 'min_qty' => 6.000, 'unit_cost' => 45.00],
-                ['name' => 'Steamed Jasmine Rice', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 60.000, 'min_qty' => 15.000, 'unit_cost' => 12.00],
-                ['name' => 'Crispy Pork Chicharon Pack', 'station' => Station::Kitchen, 'unit' => 'pack', 'stock_qty' => 14.000, 'min_qty' => 5.000, 'unit_cost' => 55.00],
+                ['name' => 'Pork Maskara (Sisig)', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 4.500, 'min_qty' => 1.500, 'unit_cost' => 280.00],
+                ['name' => 'Fresh Egg', 'station' => Station::Kitchen, 'unit' => 'pcs', 'stock_qty' => 48.000, 'min_qty' => 12.000, 'unit_cost' => 9.00],
+                ['name' => 'Uncooked Jasmine Rice', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 25.000, 'min_qty' => 5.000, 'unit_cost' => 58.00],
+                ['name' => 'Garlic & Onion', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 3.000, 'min_qty' => 0.800, 'unit_cost' => 140.00],
+                ['name' => 'Crispy Pork Chicharon', 'station' => Station::Kitchen, 'unit' => 'kg', 'stock_qty' => 3.000, 'min_qty' => 0.800, 'unit_cost' => 360.00],
 
                 // Bar & Cafe stock
                 ['name' => 'Arabica Espresso Beans', 'station' => Station::Bar, 'unit' => 'g', 'stock_qty' => 2000.000, 'min_qty' => 400.000, 'unit_cost' => 1.10],
@@ -85,9 +105,9 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Kitchen,
                     'sort_order' => 1,
                     'items' => [
-                        ['name' => 'Buttered Chicken', 'price' => 320.00, 'description' => 'Half crispy chicken tossed in rich garlic butter sauce.', 'recipe' => ['Whole Chicken Cut' => 0.450, 'Butter & Garlic Glaze' => 45.000]],
-                        ['name' => 'Chicken Wings', 'price' => 280.00, 'description' => '6-piece glazed wings served hot for sharing.', 'recipe' => ['Chicken Wings Pack' => 0.350, 'Butter & Garlic Glaze' => 30.000]],
-                        ['name' => 'Fried Chicken', 'price' => 295.00, 'description' => 'Classic golden-crisp house fried chicken.', 'recipe' => ['Whole Chicken Cut' => 0.450]],
+                        ['name' => 'Buttered Chicken', 'price' => 320.00, 'description' => 'Half crispy chicken tossed in rich garlic butter sauce.', 'recipe' => ['Whole Chicken' => 0.450, 'Butter' => 45.000, 'Garlic & Onion' => 0.030]],
+                        ['name' => 'Chicken Wings', 'price' => 280.00, 'description' => '6-piece glazed wings served hot for sharing.', 'recipe' => ['Chicken Wings' => 6.000, 'Butter' => 30.000]],
+                        ['name' => 'Fried Chicken', 'price' => 295.00, 'description' => 'Classic golden-crisp house fried chicken.', 'recipe' => ['Whole Chicken' => 0.450]],
                     ],
                 ],
                 [
@@ -95,8 +115,8 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Kitchen,
                     'sort_order' => 2,
                     'items' => [
-                        ['name' => 'Grilled Fish', 'price' => 340.00, 'description' => 'Charcoal-grilled stuffed bangus with soy-calamansi dip.', 'recipe' => ['Fresh Bangus / Tanigue' => 1.000]],
-                        ['name' => 'Kinilaw', 'price' => 290.00, 'description' => 'Fresh tuna ceviche cured in spiced cane vinegar, ginger, and chili.', 'recipe' => ['Tuna Kinilaw Fillet' => 0.250]],
+                        ['name' => 'Grilled Fish', 'price' => 340.00, 'description' => 'Charcoal-grilled stuffed bangus with soy-calamansi dip.', 'recipe' => ['Fresh Bangus / Tanigue' => 1.000, 'Garlic & Onion' => 0.040]],
+                        ['name' => 'Kinilaw', 'price' => 290.00, 'description' => 'Fresh tuna ceviche cured in spiced cane vinegar, ginger, and chili.', 'recipe' => ['Tuna Kinilaw Fillet' => 0.250, 'Garlic & Onion' => 0.040]],
                     ],
                 ],
                 [
@@ -113,7 +133,7 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Kitchen,
                     'sort_order' => 4,
                     'items' => [
-                        ['name' => 'Meltique Steak', 'price' => 520.00, 'description' => 'Seared 200g marbled ribeye steak with garlic butter.', 'recipe' => ['Meltique Beef Ribeye (200g)' => 1.000, 'Butter & Garlic Glaze' => 25.000]],
+                        ['name' => 'Meltique Steak', 'price' => 520.00, 'description' => 'Seared 200g marbled ribeye steak with garlic butter.', 'recipe' => ['Meltique Beef Ribeye (200g)' => 1.000, 'Butter' => 25.000]],
                     ],
                 ],
                 [
@@ -130,9 +150,9 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Kitchen,
                     'sort_order' => 6,
                     'items' => [
-                        ['name' => 'Sisig with Rice', 'price' => 195.00, 'description' => 'Sizzling chopped pork sisig served with steamed jasmine rice.', 'recipe' => ['Pork Maskara (Sisig Mix)' => 0.220, 'Steamed Jasmine Rice' => 1.000]],
-                        ['name' => 'Burger Steak with Rice', 'price' => 185.00, 'description' => 'Two grilled beef patties in mushroom gravy with jasmine rice.', 'recipe' => ['Beef Burger Patty' => 2.000, 'Steamed Jasmine Rice' => 1.000]],
-                        ['name' => 'Chicharon', 'price' => 150.00, 'description' => 'Crunchy spiced pork rinds with spiced vinegar.', 'recipe' => ['Crispy Pork Chicharon Pack' => 1.000]],
+                        ['name' => 'Sisig with Rice', 'price' => 195.00, 'description' => 'Sizzling chopped pork sisig with egg and steamed jasmine rice.', 'recipe' => ['Pork Maskara (Sisig)' => 0.200, 'Fresh Egg' => 1.000, 'Uncooked Jasmine Rice' => 0.150, 'Garlic & Onion' => 0.030]],
+                        ['name' => 'Burger Steak with Rice', 'price' => 185.00, 'description' => 'Seared 180g ground beef patties in mushroom gravy with jasmine rice.', 'recipe' => ['Beef Chuck / Brisket' => 0.180, 'Uncooked Jasmine Rice' => 0.150]],
+                        ['name' => 'Chicharon', 'price' => 150.00, 'description' => 'Crunchy spiced pork rinds with spiced vinegar.', 'recipe' => ['Crispy Pork Chicharon' => 0.150]],
                     ],
                 ],
                 [

@@ -40,8 +40,11 @@ new class extends Component
                 'items' => fn ($q) => $q->where('station', Station::Kitchen->value)->orderBy('id'),
             ])
             ->where('status', OrderStatus::Confirmed->value)
-            ->whereHas('tab', fn ($q) => $q->whereDate('shift_date', $shiftDate->toDateString()))
             ->whereHas('items', fn ($q) => $q->where('station', Station::Kitchen->value))
+            ->where(function ($query) use ($shiftDate) {
+                $query->whereHas('items', fn ($q) => $q->where('station', Station::Kitchen->value)->where('kitchen_status', KitchenStatus::Preparing->value))
+                    ->orWhereHas('tab', fn ($q) => $q->whereDate('shift_date', $shiftDate->toDateString()));
+            })
             ->orderBy('confirmed_at')
             ->orderBy('id')
             ->get();

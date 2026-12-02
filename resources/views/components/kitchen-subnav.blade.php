@@ -12,12 +12,11 @@
             (SELECT COUNT(*)
                 FROM order_items oi
                 INNER JOIN orders o ON o.id = oi.order_id
-                INNER JOIN tabs t ON t.id = o.tab_id
-                WHERE t.shift_date = ? AND o.status = ? AND oi.station = ? AND oi.kitchen_status = ?) AS preparing_count,
+                WHERE o.status = ? AND oi.station = ? AND oi.kitchen_status = ?) AS preparing_count,
             (SELECT COUNT(*)
                 FROM inventory_items
                 WHERE station = ? AND stock_qty <= min_qty) AS low_kitchen_count',
-        [$todayShift, OrderStatus::Confirmed->value, Station::Kitchen->value, KitchenStatus::Preparing->value, Station::Kitchen->value]
+        [OrderStatus::Confirmed->value, Station::Kitchen->value, KitchenStatus::Preparing->value, Station::Kitchen->value]
     );
 
     $preparingCount = (int) ($counts->preparing_count ?? 0);

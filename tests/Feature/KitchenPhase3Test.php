@@ -123,4 +123,55 @@ class KitchenPhase3Test extends TestCase
                 ->exists()
         );
     }
+
+    public function test_kitchen_chief_can_restock_wings_by_pieces_and_register_new_raw_ingredient(): void
+    {
+        $kitchen = User::factory()->kitchenChief()->create();
+        $this->actingAs($kitchen);
+
+        $wingsInv = InventoryItem::query()->where('name', 'Chicken Wings')->firstOrFail();
+        $this->assertSame('pcs', $wingsInv->unit);
+        $this->assertSame('60.000', $wingsInv->stock_qty);
+
+        // Restock 100 pcs of Chicken Wings
+        $board = Volt::test('kitchen.stock-board')
+            ->call('submitReceiving', [
+                ['inventory_item_id' => $wingsInv->id, 'quantity' => 100],
+            ], 'Poultry Supplier', '100 pcs fresh wings')
+            ->assertHasNoErrors();
+
+        $this->assertSame('160.000', $wingsInv->fresh()->stock_qty);
+
+        // Register a new raw ingredient (e.g. Beef Short Plate in kg)
+        $board->call('createRawIngredient', 'Beef Short Plate', 'kg', 4.500, 1.000, '420.00')
+            ->assertHasNoErrors();
+
+        $shortPlate = InventoryItem::query()->where('name', 'Beef Short Plate')->firstOrFail();
+        $this->assertSame('kg', $shortPlate->unit);
+        $this->assertSame('4.500', $shortPlate->stock_qty);
+    }
+
+    public function test_preparing_order_on_tab_from_previous_shift_still_shows_on_kitchen_display(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $kitchen = User::factory()->kitchenChief()->create();
+        $posService = app(PosOrderService::class);
+
+        // Tab opened on previous shift (e.g. 2:00 AM before 6:00 AM rollover)
+        $yesterdayMorning = \Carbon\CarbonImmutable::parse('2026-12-02 02:00:00', 'Asia/Manila');
+        $tab = $posService->openCounterTab('Maria', $cashier, $yesterdayMorning);
+        $this->assertSame('2026-12-01', $tab->shift_date->toDateString());
+
+        // Order placed later at 12:04 PM on Dec 2
+        $wings = MenuItem::query()->where('name', 'Chicken Wings')->firstOrFail();
+        $posService->confirmRound($tab, [
+            ['menu_item_id' => $wings->id, 'quantity' => 1],
+        ], $cashier, \Carbon\CarbonImmutable::parse('2026-12-02 12:04:00', 'Asia/Manila'));
+
+        $this->actingAs($kitchen);
+
+        Volt::test('kitchen.display-board')
+            ->assertSee('Maria')
+            ->assertSee('Chicken Wings');
+    }
 }

@@ -11,6 +11,28 @@ new class extends Component
 {
     public ?string $flashBanner = null;
 
+    public function createRawIngredient(
+        string $name,
+        string $unit,
+        float $initialQty,
+        float $minQty,
+        string $unitCost,
+        KitchenService $kitchenService,
+    ): void {
+        $cost = trim($unitCost) !== '' ? (float) $unitCost : null;
+        $item = $kitchenService->createRawIngredient(
+            staff: auth()->user(),
+            name: $name,
+            unit: $unit,
+            initialQty: $initialQty,
+            minQty: $minQty,
+            unitCost: $cost,
+        );
+
+        $this->dispatch('raw-ingredient-created');
+        $this->flashBanner = "Added raw ingredient {$item->name} ({$item->formattedQty()} {$item->unit}).";
+    }
+
     /**
      * Receive supplies submitted from Alpine form in one round-trip.
      *
@@ -83,6 +105,7 @@ new class extends Component
 
 <div
     x-on:receiving-recorded.window="resetForm()"
+    x-on:raw-ingredient-created.window="newIngModal = false; newIngName = ''; newIngQty = ''; newIngMin = ''; newIngCost = ''"
     x-data="{
         lowOnly: false,
         q: '',
@@ -91,6 +114,12 @@ new class extends Component
         supplier: '',
         notes: '',
         rows: [{ inventory_item_id: @js($selectOptions[0]['id'] ?? ''), quantity: '', unit_cost: '' }],
+        newIngModal: false,
+        newIngName: '',
+        newIngUnit: 'kg',
+        newIngQty: '',
+        newIngMin: '1',
+        newIngCost: '',
 
         showRow(id) {
             const m = this.meta[id];
@@ -155,6 +184,14 @@ new class extends Component
                 <div class="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
+                        @click="newIngModal = true"
+                        class="touch-manipulation rounded-lg bg-forest px-3 py-1.5 text-xs font-medium text-white shadow-sm transition hover:bg-pine"
+                    >
+                        + New Raw Ingredient
+                    </button>
+
+                    <button
+                        type="button"
                         @click="lowOnly = !lowOnly"
                         :class="lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
                         class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
@@ -209,6 +246,9 @@ new class extends Component
                                     </td>
                                     <td class="px-3 py-3 text-right font-semibold tabular-nums text-charcoal">
                                         {{ $inv->formattedQty() }} <span class="font-normal text-charcoal/55">{{ $inv->unit }}</span>
+                                        @if ($inv->unit === 'kg')
+                                            <div class="text-[10px] font-normal text-charcoal/50">({{ number_format((float) $inv->stock_qty * 1000, 0) }} g)</div>
+                                        @endif
                                     </td>
                                     <td class="px-3 py-3 text-right tabular-nums text-charcoal/65">
                                         {{ $inv->formattedQty((string) $inv->min_qty) }} {{ $inv->unit }}
@@ -364,6 +404,59 @@ new class extends Component
                     @endforelse
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- MODAL: NEW RAW INGREDIENT -->
+    <div x-cloak x-show="newIngModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+        <div @click.outside="newIngModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+            <h3 class="text-base font-semibold text-forest">Add New Raw Kitchen Ingredient</h3>
+            <p class="mt-1 text-xs text-charcoal/60">Use base units like <strong>pcs</strong> (e.g. Chicken Wings, Fresh Egg) or <strong>kg</strong> (e.g. Beef Chuck — 100g = 0.100 kg).</p>
+
+            <form @submit.prevent="$wire.createRawIngredient(newIngName, newIngUnit, parseFloat(newIngQty || 0), parseFloat(newIngMin || 0), newIngCost)" class="mt-4 space-y-3.5">
+                <div>
+                    <x-input-label value="Raw Ingredient Name" />
+                    <x-text-input x-model="newIngName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Beef Brisket / Chicken Wings" required />
+                    <x-input-error :messages="$errors->get('name')" class="mt-1" />
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <x-input-label value="Base Unit" />
+                        <select x-model="newIngUnit" class="mt-1 block w-full rounded-lg border-sage bg-white text-sm text-charcoal focus:border-pine focus:ring-pine">
+                            <option value="kg">kg (100g = 0.100 kg)</option>
+                            <option value="pcs">pcs (pieces)</option>
+                            <option value="g">g (grams)</option>
+                            <option value="L">L (liters)</option>
+                            <option value="ml">ml (milliliters)</option>
+                            <option value="pack">pack</option>
+                        </select>
+                    </div>
+                    <div>
+                        <x-input-label value="Initial Qty Received" />
+                        <x-text-input x-model="newIngQty" type="number" step="0.001" min="0" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 100 or 5.000" required />
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <x-input-label value="Low-Stock Alert Min" />
+                        <x-text-input x-model="newIngMin" type="number" step="0.001" min="0" class="mt-1 block w-full text-sm tabular-nums" required />
+                    </div>
+                    <div>
+                        <x-input-label value="Unit Cost (₱, optional)" />
+                        <x-text-input x-model="newIngCost" type="number" step="0.01" min="0" class="mt-1 block w-full text-sm tabular-nums" placeholder="Optional" />
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <x-secondary-button @click="newIngModal = false">Cancel</x-secondary-button>
+                    <x-primary-button wire:loading.attr="disabled" wire:target="createRawIngredient">
+                        <span wire:loading.remove wire:target="createRawIngredient">Save Raw Ingredient</span>
+                        <span wire:loading wire:target="createRawIngredient">Saving…</span>
+                    </x-primary-button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
