@@ -1,0 +1,369 @@
+<?php
+
+use App\Enums\Station;
+use App\Models\InventoryItem;
+use App\Models\SupplyReceiving;
+use App\Services\KitchenService;
+use App\Support\Shift;
+use Livewire\Volt\Component;
+
+new class extends Component
+{
+    public ?string $flashBanner = null;
+
+    /**
+     * Receive supplies submitted from Alpine form in one round-trip.
+     *
+     * @param  list<array{inventory_item_id: int|string, quantity: float|int|string, unit_cost?: float|int|string|null}>  $lines
+     */
+    public function submitReceiving(
+        array $lines,
+        string $supplier,
+        string $notes,
+        KitchenService $kitchenService,
+    ): void {
+        $receiving = $kitchenService->receiveSupplies(
+            staff: auth()->user(),
+            lines: $lines,
+            supplier: $supplier,
+            notes: $notes,
+        );
+
+        $this->dispatch('receiving-recorded');
+        $this->flashBanner = "Recorded {$receiving->receiving_no} ({$receiving->items->count()} item(s) restocked). POS dish availability updated.";
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function with(): array
+    {
+        $shiftDate = Shift::today();
+
+        $kitchenItems = InventoryItem::query()
+            ->with(['menuIngredients.menuItem.menuIngredients.inventoryItem'])
+            ->where('station', Station::Kitchen->value)
+            ->orderBy('name')
+            ->get();
+
+        $lowCount = $kitchenItems->filter(fn (InventoryItem $i) => $i->isLowStock())->count();
+
+        $receivings = SupplyReceiving::query()
+            ->with(['items.inventoryItem', 'receiver'])
+            ->whereDate('shift_date', $shiftDate->toDateString())
+            ->latest('received_at')
+            ->latest('id')
+            ->limit(15)
+            ->get();
+
+        $itemsMeta = [];
+        $selectOptions = [];
+        foreach ($kitchenItems as $inv) {
+            $itemsMeta[$inv->id] = [
+                'low' => $inv->isLowStock(),
+                'search' => strtolower($inv->name),
+            ];
+            $selectOptions[] = [
+                'id' => $inv->id,
+                'name' => $inv->name,
+                'unit' => $inv->unit,
+            ];
+        }
+
+        return [
+            'shiftDate' => $shiftDate,
+            'kitchenItems' => $kitchenItems,
+            'itemsMeta' => $itemsMeta,
+            'selectOptions' => $selectOptions,
+            'lowCount' => $lowCount,
+            'receivings' => $receivings,
+        ];
+    }
+}; ?>
+
+<div
+    x-on:receiving-recorded.window="resetForm()"
+    x-data="{
+        lowOnly: false,
+        q: '',
+        meta: @js($itemsMeta),
+        options: @js($selectOptions),
+        supplier: '',
+        notes: '',
+        rows: [{ inventory_item_id: @js($selectOptions[0]['id'] ?? ''), quantity: '', unit_cost: '' }],
+
+        showRow(id) {
+            const m = this.meta[id];
+            if (!m) return true;
+            if (this.lowOnly && !m.low) return false;
+            if (this.q.trim() !== '' && !m.search.includes(this.q.trim().toLowerCase())) return false;
+            return true;
+        },
+        addRow(presetId = null) {
+            const fallbackId = this.options.length ? this.options[0].id : '';
+            this.rows.push({ inventory_item_id: presetId || fallbackId, quantity: '', unit_cost: '' });
+        },
+        quickRestock(itemId) {
+            const emptyRow = this.rows.find(r => !r.quantity);
+            if (emptyRow) {
+                emptyRow.inventory_item_id = itemId;
+            } else {
+                this.addRow(itemId);
+            }
+            document.getElementById('receiving-form-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        },
+        removeRow(idx) {
+            if (this.rows.length > 1) {
+                this.rows.splice(idx, 1);
+            }
+        },
+        unitFor(itemId) {
+            const found = this.options.find(o => Number(o.id) === Number(itemId));
+            return found ? found.unit : '';
+        },
+        resetForm() {
+            const fallbackId = this.options.length ? this.options[0].id : '';
+            this.rows = [{ inventory_item_id: fallbackId, quantity: '', unit_cost: '' }];
+            this.supplier = '';
+            this.notes = '';
+        }
+    }"
+    x-effect="meta = @js($itemsMeta)"
+    class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
+>
+    @if ($flashBanner)
+        <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
+            <div class="flex items-center gap-2.5">
+                <span class="inline-block h-2.5 w-2.5 rounded-full bg-selected"></span>
+                <span class="font-medium">{{ $flashBanner }}</span>
+            </div>
+            <button type="button" @click="$wire.set('flashBanner', null)" class="text-xs font-medium text-charcoal/50 hover:text-charcoal">Dismiss</button>
+        </div>
+    @endif
+
+    <div class="grid items-start gap-6 lg:grid-cols-12">
+        <!-- LEFT 7 COLS: KITCHEN INGREDIENT LEVELS (AUTO SOLD-OUT STATUS ONLY) -->
+        <div class="lg:col-span-7">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                    <h1 class="text-lg font-semibold tracking-tight text-forest">Kitchen Ingredient Stock</h1>
+                    <p class="text-xs text-charcoal/60">
+                        Dishes mark Sold Out automatically when ingredients run low and restore automatically on receiving.
+                    </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        @click="lowOnly = !lowOnly"
+                        :class="lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
+                        class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                    >
+                        Low Stock ({{ $lowCount }})
+                    </button>
+
+                    <input
+                        type="search"
+                        x-model="q"
+                        placeholder="Search ingredient..."
+                        class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
+                    >
+                </div>
+            </div>
+
+            <div class="mt-4 overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-sage text-xs">
+                        <thead class="bg-surface/80">
+                            <tr>
+                                <th class="px-4 py-3 text-left font-semibold text-charcoal">Ingredient & Linked Dishes</th>
+                                <th class="px-3 py-3 text-right font-semibold text-charcoal">On Hand</th>
+                                <th class="px-3 py-3 text-right font-semibold text-charcoal">Min Alert</th>
+                                <th class="px-3 py-3 text-left font-semibold text-charcoal">Status</th>
+                                <th class="px-4 py-3 text-right font-semibold text-charcoal">Restock</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-sage">
+                            @foreach ($kitchenItems as $inv)
+                                @php
+                                    $low = $inv->isLowStock();
+                                    $zero = (float) $inv->stock_qty <= 0;
+                                    $linkedDishes = $inv->menuIngredients->pluck('menuItem')->filter();
+                                @endphp
+                                <tr x-show="showRow({{ $inv->id }})" class="hover:bg-canvas/60">
+                                    <td class="px-4 py-3">
+                                        <div class="font-semibold text-charcoal">{{ $inv->name }}</div>
+                                        @if ($linkedDishes->isNotEmpty())
+                                            <div class="mt-1 flex flex-wrap gap-1">
+                                                @foreach ($linkedDishes as $dish)
+                                                    <span @class([
+                                                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                                        'bg-red-100 text-red-800' => $dish->isSoldOut(),
+                                                        'bg-surface text-charcoal/70' => ! $dish->isSoldOut(),
+                                                    ])>
+                                                        {{ $dish->name }}{{ $dish->isSoldOut() ? ' (Auto Sold Out)' : '' }}
+                                                    </span>
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-3 text-right font-semibold tabular-nums text-charcoal">
+                                        {{ $inv->formattedQty() }} <span class="font-normal text-charcoal/55">{{ $inv->unit }}</span>
+                                    </td>
+                                    <td class="px-3 py-3 text-right tabular-nums text-charcoal/65">
+                                        {{ $inv->formattedQty((string) $inv->min_qty) }} {{ $inv->unit }}
+                                    </td>
+                                    <td class="px-3 py-3">
+                                        @if ($zero)
+                                            <span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">Out</span>
+                                        @elseif ($low)
+                                            <span class="rounded-full bg-amber/30 px-2 py-0.5 text-[11px] font-semibold text-charcoal">Low</span>
+                                        @else
+                                            <span class="inline-flex items-center gap-1 text-[11px] font-medium text-selected">
+                                                <span class="h-1.5 w-1.5 rounded-full bg-lime"></span> OK
+                                            </span>
+                                        @endif
+                                    </td>
+                                    <td class="px-4 py-3 text-right">
+                                        <button
+                                            type="button"
+                                            @click="quickRestock({{ $inv->id }})"
+                                            class="touch-manipulation rounded-md border border-sage bg-white px-2.5 py-1 text-[11px] font-medium text-forest hover:border-pine"
+                                        >
+                                            + Receive
+                                        </button>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT 5 COLS: REPLENISHMENT RECEIVING FORM & HISTORY -->
+        <div class="space-y-6 lg:col-span-5">
+            <div id="receiving-form-card" class="scroll-mt-20 rounded-lg border border-sage bg-surface p-4 sm:p-5">
+                <h2 class="text-base font-semibold text-forest">Log Replenishment Receiving</h2>
+                <p class="mt-0.5 text-xs text-charcoal/60">Record supplies purchased by the Owner to restock kitchen inventory.</p>
+
+                @error('lines')
+                    <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">{{ $message }}</div>
+                @enderror
+
+                <form @submit.prevent="$wire.submitReceiving(rows, supplier, notes)" class="mt-4 space-y-3">
+                    <div class="space-y-2.5">
+                        <template x-for="(row, idx) in rows" :key="idx">
+                            <div class="rounded-lg border border-sage bg-white p-3">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="text-[11px] font-semibold uppercase tracking-wide text-charcoal/60" x-text="'Item #' + (idx + 1)"></span>
+                                    <button
+                                        type="button"
+                                        x-show="rows.length > 1"
+                                        @click="removeRow(idx)"
+                                        class="text-xs text-red-700 hover:underline"
+                                    >Remove</button>
+                                </div>
+
+                                <select
+                                    x-model="row.inventory_item_id"
+                                    class="mt-1.5 block w-full rounded-lg border-sage bg-canvas text-xs text-charcoal focus:border-pine focus:ring-pine"
+                                >
+                                    @foreach ($kitchenItems as $opt)
+                                        <option value="{{ $opt->id }}">{{ $opt->name }} ({{ $opt->unit }})</option>
+                                    @endforeach
+                                </select>
+
+                                <div class="mt-2 grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="block text-[11px] text-charcoal/65">
+                                            Qty Received (<span x-text="unitFor(row.inventory_item_id)"></span>)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            step="0.001"
+                                            min="0.001"
+                                            x-model="row.quantity"
+                                            placeholder="0.000"
+                                            required
+                                            class="mt-1 block w-full rounded-lg border-sage bg-white text-xs tabular-nums focus:border-pine focus:ring-pine"
+                                        >
+                                    </div>
+                                    <div>
+                                        <label class="block text-[11px] text-charcoal/65">Unit Cost (₱, opt.)</label>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            min="0"
+                                            x-model="row.unit_cost"
+                                            placeholder="Optional"
+                                            class="mt-1 block w-full rounded-lg border-sage bg-white text-xs tabular-nums focus:border-pine focus:ring-pine"
+                                        >
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <button
+                        type="button"
+                        @click="addRow()"
+                        class="touch-manipulation w-full rounded-lg border border-dashed border-pine/50 bg-white px-3 py-2 text-xs font-medium text-forest hover:bg-canvas"
+                    >
+                        + Add Another Ingredient
+                    </button>
+
+                    <div class="grid gap-2.5 sm:grid-cols-2">
+                        <div>
+                            <x-input-label value="Supplier / Market (opt.)" />
+                            <x-text-input x-model="supplier" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Public Market" />
+                        </div>
+                        <div>
+                            <x-input-label value="Notes (opt.)" />
+                            <x-text-input x-model="notes" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Morning delivery" />
+                        </div>
+                    </div>
+
+                    <x-primary-button class="w-full text-xs" wire:loading.attr="disabled" wire:target="submitReceiving">
+                        <span wire:loading.remove wire:target="submitReceiving">Record Received Supplies</span>
+                        <span wire:loading wire:target="submitReceiving">Updating Stock…</span>
+                    </x-primary-button>
+                </form>
+            </div>
+
+            <!-- Shift Receiving History -->
+            <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
+                <h2 class="text-sm font-semibold text-forest">Shift Receiving Logs ({{ $shiftDate->format('M j') }})</h2>
+                <p class="text-xs text-charcoal/60">Recent replenishment batches</p>
+
+                <div class="mt-3 space-y-2.5">
+                    @forelse ($receivings as $rec)
+                        <div class="rounded-lg border border-sage bg-white p-3 text-xs shadow-sm">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-semibold tabular-nums text-forest">{{ $rec->receiving_no }}</span>
+                                <span class="tabular-nums text-[11px] text-charcoal/55">{{ $rec->received_at->format('g:i A') }}</span>
+                            </div>
+                            @if ($rec->supplier)
+                                <div class="mt-0.5 text-[11px] text-charcoal/70">Supplier: {{ $rec->supplier }}</div>
+                            @endif
+                            <ul class="mt-1.5 space-y-0.5 border-t border-sage/60 pt-1.5 text-charcoal/80">
+                                @foreach ($rec->items as $rItem)
+                                    <li class="flex justify-between tabular-nums">
+                                        <span>{{ $rItem->inventoryItem?->name }}</span>
+                                        <span class="font-semibold text-selected">
+                                            +{{ rtrim(rtrim(number_format((float) $rItem->quantity, 3, '.', ','), '0'), '.') }} {{ $rItem->inventoryItem?->unit }}
+                                        </span>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @empty
+                        <div class="rounded-lg border border-sage bg-white p-4 text-center text-xs text-charcoal/50">
+                            No supplies received on this shift yet.
+                        </div>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

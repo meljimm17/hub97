@@ -174,9 +174,15 @@ new class extends Component
         float $tendered,
         string $reference,
         BillingService $billingService,
+        bool $isExact = false,
     ): void {
         $tab = Tab::query()->findOrFail($tabId);
         $method = PaymentMethod::from($methodValue);
+
+        if ($isExact && $method === PaymentMethod::Cash) {
+            $preview = $billingService->preview($tab);
+            $tendered = $preview['total_due'];
+        }
 
         $receipt = $billingService->checkout(
             tab: $tab,
@@ -371,6 +377,7 @@ new class extends Component
         $this->paymentReference = '';
         $this->showCheckoutModal = true;
         $this->resetErrorBag();
+        $this->dispatch('checkout-opened', totalDue: $preview['total_due']);
     }
 
     public function setQuickCash(float $amount): void
@@ -401,18 +408,24 @@ new class extends Component
         $shiftDate = Shift::today();
         $currentSlotHour = $matrixService->currentSlotHour();
 
-        // Cached static metadata (eliminates 2 network round-trips per render)
-        $tables = Cache::remember('hub97:active_tables', 30, fn () => BilliardTable::query()
+        // Cached plain arrays + hydrate() (safe with Laravel 13 serializable_classes => false)
+        $tableRows = Cache::remember('hub97:active_tables_v2', 30, fn () => BilliardTable::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
             ->get()
+            ->map(fn (BilliardTable $t) => $t->getAttributes())
+            ->all()
         );
+        $tables = BilliardTable::hydrate($tableRows);
         $tablesById = $tables->keyBy('id');
 
-        $categories = Cache::remember('hub97:menu_categories', 120, fn () => MenuCategory::query()
+        $categoryRows = Cache::remember('hub97:menu_categories_v2', 120, fn () => MenuCategory::query()
             ->orderBy('sort_order')
             ->get()
+            ->map(fn (MenuCategory $c) => $c->getAttributes())
+            ->all()
         );
+        $categories = MenuCategory::hydrate($categoryRows);
         $categoriesById = $categories->keyBy('id');
 
         // Single eager-loaded Open Tabs query — derives active table sessions & stopped sessions in memory!
@@ -506,15 +519,16 @@ new class extends Component
 }; ?>
 
 <div
-    wire:poll.15s.visible
     x-on:round-confirmed.window="draftCart = {}; cartNotice = ''"
     x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
+    x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
         activeCat: null,
         searchQuery: '',
         catalog: @js($catalogJs),
         hasOpenTab: @js($selectedTab !== null),
+        selectedTabId: @js($selectedTab?->id),
         draftCart: {},
         cartNotice: '',
 
@@ -537,6 +551,7 @@ new class extends Component
 
         checkoutModal: @entangle('showCheckoutModal'),
         payMethod: 'cash',
+        isExact: true,
         tenderedAmt: '{{ $billingPreview ? number_format($billingPreview['total_due'], 2, '.', '') : '0.00' }}',
         payRef: '',
 
@@ -552,7 +567,7 @@ new class extends Component
         },
         tapItem(itemId) {
             this.cartNotice = '';
-            if (!{{ $selectedTab ? 'true' : 'false' }}) {
+            if (!this.hasOpenTab) {
                 this.counterModal = true;
                 this.cartNotice = 'Start a Walk-In table timer or open a Counter Tab first.';
                 return;
@@ -603,6 +618,7 @@ new class extends Component
         },
         openCheckoutInstant(totalDue) {
             this.payMethod = 'cash';
+            this.isExact = true;
             this.tenderedAmt = Number(totalDue).toFixed(2);
             this.payRef = '';
             this.checkoutModal = true;
@@ -624,8 +640,8 @@ new class extends Component
             return this.formatPeso(closedAmount + segAmt);
         }
     }"
-    x-effect="catalog = @js($catalogJs)"
-    class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
+    x-effect="catalog = @js($catalogJs); hasOpenTab = @js($selectedTab !== null); selectedTabId = @js($selectedTab?->id)"
+    class="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6 lg:px-8 lg:pb-6"
 >
     @if ($flashBanner)
         <div class="mb-5 flex items-center justify-between gap-4 rounded-lg border border-pine/30 bg-white px-4 py-3 text-sm text-forest shadow-sm">
@@ -650,12 +666,23 @@ new class extends Component
                     Per-minute prorating (`minutes × rate / 60`) · Zero segment erasures on table transfer
                 </p>
             </div>
-            <a href="{{ route('cashier.matrix') }}" wire:navigate.hover class="inline-flex items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal shadow-sm transition hover:border-pine hover:text-forest">
-                View Full 3 PM – 1 AM Matrix & Queue →
-            </a>
+            <div class="flex items-center gap-2">
+                <button
+                    type="button"
+                    wire:click="$refresh"
+                    wire:loading.attr="disabled"
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal shadow-sm transition hover:border-pine hover:text-forest disabled:opacity-50"
+                >
+                    <span wire:loading.remove wire:target="$refresh">↻ Refresh</span>
+                    <span wire:loading wire:target="$refresh">Syncing…</span>
+                </button>
+                <a href="{{ route('cashier.matrix') }}" wire:navigate.hover class="inline-flex items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal shadow-sm transition hover:border-pine hover:text-forest">
+                    View Full 3 PM – 1 AM Matrix & Queue →
+                </a>
+            </div>
         </div>
 
-        <div class="mt-3.5 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+        <div class="mt-3.5 grid gap-3.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
             @foreach ($tables as $table)
                 @php
                     $activePair = $activeByTableId[$table->id] ?? null;
@@ -761,21 +788,21 @@ new class extends Component
                                 @if ($activeSession->tab)
                                     <button
                                         type="button"
-                                        wire:click="selectTab({{ $activeSession->tab->id }})"
+                                        @click="if (selectedTabId !== {{ $activeSession->tab->id }}) { draftCart = {}; $wire.selectTab({{ $activeSession->tab->id }}); } document.getElementById('fnb-pos-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });"
                                         @class([
-                                            'rounded-lg border px-2.5 py-1.5 text-xs font-medium transition',
+                                            'touch-manipulation rounded-lg border px-2.5 py-2 text-xs font-medium transition',
                                             'border-forest bg-forest text-white' => $selectedTabId === $activeSession->tab->id,
                                             'border-sage bg-surface text-charcoal hover:border-pine' => $selectedTabId !== $activeSession->tab->id,
                                         ])
                                     >
-                                        F&B Tab
+                                        {{ $selectedTabId === $activeSession->tab->id ? 'F&B Tab ↓' : 'F&B Tab' }}
                                     </button>
                                 @endif
 
                                 <button
                                     type="button"
                                     @click="openTransfer({{ $activeSession->id }})"
-                                    class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal transition hover:border-pine hover:text-forest"
+                                    class="touch-manipulation rounded-lg border border-sage bg-white px-2.5 py-2 text-xs font-medium text-charcoal transition hover:border-pine hover:text-forest"
                                 >
                                     Transfer
                                 </button>
@@ -786,7 +813,7 @@ new class extends Component
                                     type="button"
                                     wire:click="stopTimer({{ $activeSession->id }})"
                                     wire:loading.attr="disabled"
-                                    class="rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal/80 transition hover:border-amber hover:bg-amber/15 disabled:opacity-50"
+                                    class="touch-manipulation rounded-lg border border-sage bg-white px-2.5 py-2 text-xs font-medium text-charcoal/80 transition hover:border-amber hover:bg-amber/15 disabled:opacity-50"
                                 >
                                     <span wire:loading.remove wire:target="stopTimer({{ $activeSession->id }})">Stop Timer</span>
                                     <span wire:loading wire:target="stopTimer({{ $activeSession->id }})">Stopping…</span>
@@ -797,7 +824,7 @@ new class extends Component
                                         <button
                                             type="button"
                                             @click="openCheckoutInstant({{ $billingPreview['total_due'] }})"
-                                            class="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-forest"
+                                            class="touch-manipulation rounded-lg bg-pine px-2.5 py-2 text-xs font-medium text-white transition hover:bg-forest"
                                         >
                                             Checkout
                                         </button>
@@ -805,7 +832,7 @@ new class extends Component
                                         <button
                                             type="button"
                                             wire:click="openCheckoutForTab({{ $activeSession->tab->id }})"
-                                            class="rounded-lg bg-pine px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-forest"
+                                            class="touch-manipulation rounded-lg bg-pine px-2.5 py-2 text-xs font-medium text-white transition hover:bg-forest"
                                         >
                                             Checkout
                                         </button>
@@ -869,7 +896,7 @@ new class extends Component
     </section>
 
     <!-- SECTION 2: SPLIT-SCREEN F&B POS + UNIFIED OPEN TAB -->
-    <section class="mt-8 grid items-start gap-6 lg:grid-cols-12">
+    <section id="fnb-pos-section" class="mt-8 grid scroll-mt-20 items-start gap-6 lg:grid-cols-12">
         <!-- LEFT: MENU & LIVE STOCK AVAILABILITY (0ms instant category & search filtering) -->
         <div class="lg:col-span-7">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
@@ -997,7 +1024,7 @@ new class extends Component
         </div>
 
         <!-- RIGHT: UNIFIED OPEN TAB & BILLING -->
-        <div class="lg:sticky lg:top-20 lg:col-span-5">
+        <div id="open-tab-panel" class="scroll-mt-20 lg:sticky lg:top-20 lg:col-span-5">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex items-center justify-between gap-2">
                     <div>
@@ -1096,9 +1123,9 @@ new class extends Component
 
                                                 <div class="flex items-center gap-2">
                                                     <div class="inline-flex items-center rounded-lg border border-sage bg-canvas">
-                                                        <button type="button" @click="decItem(line.id)" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
-                                                        <span class="px-2 text-xs font-semibold tabular-nums" x-text="line.qty"></span>
-                                                        <button type="button" @click="tapItem(line.id)" class="px-2 py-0.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
+                                                        <button type="button" @click="decItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
+                                                        <span class="px-2.5 text-xs font-semibold tabular-nums" x-text="line.qty"></span>
+                                                        <button type="button" @click="tapItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
                                                     </div>
                                                     <span class="w-16 text-right text-xs font-semibold tabular-nums text-charcoal" x-text="formatPeso(line.total)"></span>
                                                 </div>
@@ -1390,7 +1417,7 @@ new class extends Component
                     <span class="text-xl font-bold tabular-nums text-forest">₱{{ number_format($billingPreview['total_due'], 2) }}</span>
                 </div>
 
-                <form @submit.prevent="$wire.completeCheckoutQuick({{ $selectedTab->id }}, payMethod, parseFloat(tenderedAmt || 0), payRef)" class="mt-4 space-y-4">
+                <form @submit.prevent="$wire.completeCheckoutQuick({{ $selectedTab->id }}, payMethod, parseFloat(($refs.tenderedInput ? $refs.tenderedInput.value : tenderedAmt) || 0), payRef, isExact)" class="mt-4 space-y-4">
                     <div>
                         <x-input-label value="Payment Method" />
                         <div class="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1399,7 +1426,7 @@ new class extends Component
                                     type="button"
                                     @click="payMethod = '{{ $pm->value }}'"
                                     :class="payMethod === '{{ $pm->value }}' ? 'border-forest bg-forest text-white' : 'border-sage bg-white text-charcoal hover:border-pine'"
-                                    class="rounded-lg border px-3 py-2 text-xs font-semibold transition"
+                                    class="touch-manipulation rounded-lg border px-3 py-2 text-xs font-semibold transition"
                                 >
                                     {{ $pm->label() }}
                                 </button>
@@ -1413,23 +1440,32 @@ new class extends Component
                             <div class="flex gap-1">
                                 @foreach (array_unique([$billingPreview['total_due'], 500, 1000, 2000]) as $preset)
                                     @if ($preset >= $billingPreview['total_due'])
+                                        @php $isExactPreset = ($preset == $billingPreview['total_due']); @endphp
                                         <button
                                             type="button"
-                                            @click="tenderedAmt = '{{ number_format($preset, 2, '.', '') }}'"
-                                            class="rounded border border-sage bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums hover:border-pine"
+                                            @click="isExact = {{ $isExactPreset ? 'true' : 'false' }}; tenderedAmt = '{{ number_format($preset, 2, '.', '') }}'"
+                                            class="touch-manipulation rounded border border-sage bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums hover:border-pine"
                                         >
-                                            {{ $preset == $billingPreview['total_due'] ? 'Exact' : '₱'.number_format($preset, 0) }}
+                                            {{ $isExactPreset ? 'Exact' : '₱'.number_format($preset, 0) }}
                                         </button>
                                     @endif
                                 @endforeach
                             </div>
                         </div>
-                        <x-text-input x-model="tenderedAmt" type="number" step="0.01" min="0" class="mt-1.5 block w-full text-sm tabular-nums" />
+                        <x-text-input
+                            x-ref="tenderedInput"
+                            x-bind:value="tenderedAmt"
+                            @input="isExact = false; tenderedAmt = $event.target.value"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            class="mt-1.5 block w-full text-sm tabular-nums"
+                        />
                         <x-input-error :messages="$errors->get('amount_tendered')" class="mt-1.5" />
 
                         <div class="mt-2 flex justify-between text-xs font-semibold tabular-nums text-pine">
                             <span>Change Due</span>
-                            <span x-text="formatPeso(Math.max(0, (parseFloat(tenderedAmt || 0) - {{ $billingPreview['total_due'] }})))"></span>
+                            <span x-text="isExact ? '₱0.00' : formatPeso(Math.max(0, (parseFloat(tenderedAmt || 0) - {{ $billingPreview['total_due'] }})))"></span>
                         </div>
                     </div>
 
@@ -1450,4 +1486,25 @@ new class extends Component
             </div>
         </div>
     @endif
+
+    <!-- TABLET PORTRAIT & MOBILE QUICK-JUMP BAR -->
+    <div
+        x-cloak
+        x-show="hasOpenTab && draftLines().length > 0"
+        class="no-print fixed inset-x-0 bottom-0 z-30 border-t border-sage bg-white/95 px-4 py-3 shadow-sm backdrop-blur lg:hidden"
+    >
+        <div class="mx-auto flex max-w-2xl items-center justify-between gap-3">
+            <div class="text-xs">
+                <span class="font-semibold text-forest" x-text="draftLines().reduce((s, l) => s + l.qty, 0) + ' item(s) in draft'"></span>
+                <span class="ml-2 font-bold tabular-nums text-charcoal" x-text="formatPeso(draftSubtotal())"></span>
+            </div>
+            <button
+                type="button"
+                @click="document.getElementById('open-tab-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })"
+                class="touch-manipulation rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-pine"
+            >
+                Review & Confirm ↓
+            </button>
+        </div>
+    </div>
 </div>

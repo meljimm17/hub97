@@ -74,7 +74,7 @@
 
         <div class="hidden items-center gap-2 text-xs text-charcoal/60 lg:flex">
             <span class="inline-block h-2 w-2 rounded-full bg-lime"></span>
-            <span>Live sync active</span>
+            <span>On-demand sync</span>
         </div>
     </div>
 </div>

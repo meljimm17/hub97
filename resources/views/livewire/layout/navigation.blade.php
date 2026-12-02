@@ -71,8 +71,8 @@ new class extends Component
                     <span class="inline-block h-2 w-2 rounded-full bg-selected"></span>
                     <span class="font-semibold text-forest">Shift</span>
                     <span class="font-medium tabular-nums">{{ $shiftDate->format('D, M j, Y') }}</span>
-                    <span class="text-charcoal/35">|</span>
-                    <span class="tabular-nums text-charcoal/65">3:00 PM – 1:00 AM</span>
+                    <span class="hidden text-charcoal/35 lg:inline">|</span>
+                    <span class="hidden tabular-nums text-charcoal/65 lg:inline">3:00 PM – 1:00 AM</span>
                 </div>
 
                 <x-dropdown align="right" width="48">

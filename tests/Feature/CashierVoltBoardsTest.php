@@ -18,6 +18,7 @@ use App\Models\WaitingListEntry;
 use Database\Seeders\BilliardTableSeeder;
 use Database\Seeders\MenuAndInventorySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Volt\Volt;
 use Tests\TestCase;
 
@@ -204,5 +205,46 @@ class CashierVoltBoardsTest extends TestCase
             ->assertHasNoErrors();
 
         $this->assertSame(TabStatus::Closed, $session->tab->fresh()->status);
+    }
+
+    public function test_exact_cash_checkout_succeeds_even_after_live_timer_crosses_next_minute(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+
+        $board = Volt::test('cashier.pos-board')
+            ->call('startWalkInQuick', $table1->id, 'Exact Cash Guest', '')
+            ->assertHasNoErrors();
+
+        $session = TableSession::query()->where('customer_name', 'Exact Cash Guest')->firstOrFail();
+
+        // Advance 2 minutes after modal would have opened, and pass stale 0.00 with isExact=true
+        $this->travel(2)->minutes();
+
+        $board->call('completeCheckoutQuick', $session->tab->id, 'cash', 0.00, '', true)
+            ->assertHasNoErrors();
+
+        $receipt = Receipt::query()->where('tab_id', $session->tab->id)->firstOrFail();
+        $this->assertSame('0.00', $receipt->change_due);
+        $this->assertSame($receipt->total_due, $receipt->amount_tendered);
+    }
+
+    public function test_pos_and_matrix_pages_work_across_repeated_requests_with_file_cache_serialization(): void
+    {
+        config(['cache.default' => 'file']);
+        Cache::flush();
+
+        $cashier = User::factory()->cashier()->create();
+
+        // Request 1 populates file cache; Request 2 unserializes from file cache with serializable_classes=false
+        $this->actingAs($cashier)->get('/cashier/pos')->assertOk();
+        $this->actingAs($cashier)->get('/cashier/pos')->assertOk();
+
+        $this->actingAs($cashier)->get('/cashier/matrix')->assertOk();
+        $this->actingAs($cashier)->get('/cashier/matrix')->assertOk();
+
+        Cache::flush();
     }
 }

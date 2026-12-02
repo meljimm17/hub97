@@ -7,6 +7,7 @@ use App\Http\Controllers\Cashier\StockController;
 use App\Http\Controllers\DashboardRedirectController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\Kitchen\DisplayController as KitchenDisplayController;
+use App\Http\Controllers\Kitchen\StockController as KitchenStockController;
 use App\Http\Controllers\Owner\DashboardController as OwnerDashboardController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
@@ -40,6 +41,7 @@ Route::middleware(['auth', 'role:cashier,owner'])->prefix('cashier')->name('cash
 // Kitchen Chief workspace
 Route::middleware(['auth', 'role:kitchen_chief,owner'])->prefix('kitchen')->name('kitchen.')->group(function () {
     Route::get('display', [KitchenDisplayController::class, 'index'])->name('display');
+    Route::get('stock', [KitchenStockController::class, 'index'])->name('stock');
 });
 
 require __DIR__.'/auth.php';

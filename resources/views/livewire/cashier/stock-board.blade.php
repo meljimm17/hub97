@@ -58,7 +58,6 @@ new class extends Component
 }; ?>
 
 <div
-    wire:poll.15s.visible
     x-data="{
         station: 'all',
         lowOnly: false,

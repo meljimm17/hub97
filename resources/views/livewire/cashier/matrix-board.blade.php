@@ -245,11 +245,14 @@ new class extends Component
             ->orderBy('id')
             ->get();
 
-        $allTables = Cache::remember('hub97:active_tables', 30, fn () => BilliardTable::query()
+        $tableRows = Cache::remember('hub97:active_tables_v2', 30, fn () => BilliardTable::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
             ->get()
+            ->map(fn (BilliardTable $t) => $t->getAttributes())
+            ->all()
         );
+        $allTables = BilliardTable::hydrate($tableRows);
 
         $busyIds = \App\Models\SessionSegment::query()->whereNull('ended_at')->pluck('billiard_table_id')->all();
         $vacantTables = $allTables->reject(fn (BilliardTable $t) => in_array($t->id, $busyIds, true))->values();
@@ -274,7 +277,6 @@ new class extends Component
 }; ?>
 
 <div
-    wire:poll.15s.visible
     x-on:reservation-created.window="picked = {}; guestName = ''; guestMobile = ''; guestNotes = ''"
     x-data="{
         picked: {},
@@ -436,7 +438,7 @@ new class extends Component
                                                     :class="isPicked('{{ $dateStr }}', {{ $table->id }}, {{ $hour }})
                                                         ? 'border-selected bg-lime text-white shadow-sm'
                                                         : 'border-sage bg-canvas/50 hover:border-pine hover:bg-white'"
-                                                    class="flex w-full flex-col items-start rounded-md border px-2.5 py-2 text-left transition active:scale-[0.98]"
+                                                    class="touch-manipulation flex w-full flex-col items-start rounded-md border px-2.5 py-2.5 text-left transition active:scale-[0.98]"
                                                 >
                                                     <span class="font-semibold tabular-nums">₱{{ number_format($cell['rate'], 0) }}/hr</span>
                                                     <span

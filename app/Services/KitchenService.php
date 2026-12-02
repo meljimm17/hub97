@@ -1,0 +1,191 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\KitchenStatus;
+use App\Enums\OrderStatus;
+use App\Enums\Station;
+use App\Enums\StockMovementType;
+use App\Models\InventoryItem;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\StockMovement;
+use App\Models\SupplyReceiving;
+use App\Models\User;
+use App\Support\Shift;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class KitchenService
+{
+    /**
+     * Mark a single confirmed kitchen order item as Served.
+     */
+    public function markItemServed(OrderItem $item, ?DateTimeInterface $now = null): OrderItem
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($item, $now): OrderItem {
+            /** @var OrderItem $lockedItem */
+            $lockedItem = OrderItem::query()->with('order')->lockForUpdate()->findOrFail($item->id);
+
+            if ($lockedItem->station !== Station::Kitchen) {
+                throw ValidationException::withMessages(['order_item' => 'Only kitchen items can be served from the kitchen display.']);
+            }
+
+            if ($lockedItem->order->status !== OrderStatus::Confirmed) {
+                throw ValidationException::withMessages(['order_item' => 'Cannot serve an item from a voided or unconfirmed order.']);
+            }
+
+            if ($lockedItem->kitchen_status === KitchenStatus::Served) {
+                return $lockedItem;
+            }
+
+            $lockedItem->update([
+                'kitchen_status' => KitchenStatus::Served,
+                'served_at' => $now,
+            ]);
+
+            return $lockedItem->fresh();
+        });
+    }
+
+    /**
+     * Mark all remaining preparing kitchen items in an order round as Served.
+     */
+    public function markOrderServed(Order $order, ?DateTimeInterface $now = null): int
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($order, $now): int {
+            /** @var Order $lockedOrder */
+            $lockedOrder = Order::query()->lockForUpdate()->findOrFail($order->id);
+
+            if ($lockedOrder->status !== OrderStatus::Confirmed) {
+                throw ValidationException::withMessages(['order' => 'Only confirmed order rounds can be marked served.']);
+            }
+
+            return OrderItem::query()
+                ->where('order_id', $lockedOrder->id)
+                ->where('station', Station::Kitchen->value)
+                ->where('kitchen_status', KitchenStatus::Preparing->value)
+                ->update([
+                    'kitchen_status' => KitchenStatus::Served->value,
+                    'served_at' => $now,
+                    'updated_at' => $now,
+                ]);
+        });
+    }
+
+    /**
+     * Log replenishment supplies received by the Kitchen Chief and update inventory + stock_movements atomically.
+     *
+     * @param  list<array{inventory_item_id: int, quantity: float|int|string, unit_cost?: float|int|string|null}>  $lines
+     */
+    public function receiveSupplies(
+        User $staff,
+        array $lines,
+        ?string $supplier = null,
+        ?string $notes = null,
+        ?DateTimeInterface $now = null,
+    ): SupplyReceiving {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        $cleanLines = [];
+        foreach ($lines as $line) {
+            $itemId = (int) ($line['inventory_item_id'] ?? 0);
+            $qty = round((float) ($line['quantity'] ?? 0), 3);
+            $cost = isset($line['unit_cost']) && $line['unit_cost'] !== '' && $line['unit_cost'] !== null
+                ? round((float) $line['unit_cost'], 2)
+                : null;
+
+            if ($itemId > 0 && $qty > 0) {
+                if (isset($cleanLines[$itemId])) {
+                    $cleanLines[$itemId]['quantity'] = round($cleanLines[$itemId]['quantity'] + $qty, 3);
+                    if ($cost !== null) {
+                        $cleanLines[$itemId]['unit_cost'] = $cost;
+                    }
+                } else {
+                    $cleanLines[$itemId] = [
+                        'inventory_item_id' => $itemId,
+                        'quantity' => $qty,
+                        'unit_cost' => $cost,
+                    ];
+                }
+            }
+        }
+
+        if ($cleanLines === []) {
+            throw ValidationException::withMessages([
+                'lines' => 'Add at least one ingredient with a quantity greater than zero.',
+            ]);
+        }
+
+        return DB::transaction(function () use ($staff, $cleanLines, $supplier, $notes, $now): SupplyReceiving {
+            $shiftDate = Shift::dateFor($now)->toDateString();
+
+            $ids = array_keys($cleanLines);
+            sort($ids);
+
+            $lockedInventory = InventoryItem::query()
+                ->whereIn('id', $ids)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            foreach ($ids as $invId) {
+                if (! $lockedInventory->has($invId)) {
+                    throw ValidationException::withMessages(['lines' => 'One of the selected inventory items no longer exists.']);
+                }
+            }
+
+            $receiving = SupplyReceiving::query()->create([
+                'receiving_no' => SupplyReceiving::generateNumber($shiftDate),
+                'shift_date' => $shiftDate,
+                'received_by' => $staff->id,
+                'supplier' => $supplier !== null && trim($supplier) !== '' ? trim($supplier) : null,
+                'notes' => $notes !== null && trim($notes) !== '' ? trim($notes) : null,
+                'received_at' => $now,
+            ]);
+
+            foreach ($cleanLines as $line) {
+                /** @var InventoryItem $inv */
+                $inv = $lockedInventory->get($line['inventory_item_id']);
+                $newBalance = round((float) $inv->stock_qty + $line['quantity'], 3);
+
+                $updateData = ['stock_qty' => $newBalance];
+                if ($line['unit_cost'] !== null) {
+                    $updateData['unit_cost'] = $line['unit_cost'];
+                }
+
+                $inv->update($updateData);
+
+                $receiving->items()->create([
+                    'inventory_item_id' => $inv->id,
+                    'quantity' => $line['quantity'],
+                    'unit_cost' => $line['unit_cost'],
+                ]);
+
+                StockMovement::query()->create([
+                    'inventory_item_id' => $inv->id,
+                    'type' => StockMovementType::Receiving,
+                    'quantity' => $line['quantity'],
+                    'balance_after' => $newBalance,
+                    'reference_type' => $receiving->getMorphClass(),
+                    'reference_id' => $receiving->id,
+                    'shift_date' => $shiftDate,
+                    'user_id' => $staff->id,
+                    'notes' => $receiving->supplier
+                        ? "{$receiving->receiving_no} from {$receiving->supplier}"
+                        : $receiving->receiving_no,
+                ]);
+            }
+
+            return $receiving->load(['items.inventoryItem', 'receiver']);
+        });
+    }
+}
