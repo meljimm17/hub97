@@ -277,6 +277,7 @@ new class extends Component
 }; ?>
 
 <div
+    wire:poll.5s.visible
     x-on:reservation-created.window="picked = {}; guestName = ''; guestMobile = ''; guestNotes = ''"
     x-data="{
         picked: {},

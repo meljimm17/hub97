@@ -109,6 +109,7 @@ new class extends Component
 }; ?>
 
 <div
+    wire:poll.4s.visible
     x-data="{
         filter: 'preparing',
         meta: @js($ticketMeta),
