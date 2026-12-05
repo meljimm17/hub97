@@ -35,12 +35,28 @@ new class extends Component
 
     public string $flashType = 'success';
 
-    // 1. GCash Settings
+    // 1. Payment & QR Settings
     public string $gcashAccountName = '';
 
     public string $gcashAccountNumber = '';
 
     public string $gcashInstructions = '';
+
+    /** @var list<array<string, mixed>> */
+    public array $paymentChannels = [];
+
+    /** @var array<int, mixed> */
+    public array $paymentQrUploads = [];
+
+    public string $newChannelLabel = '';
+
+    public string $newChannelAccountName = '';
+
+    public string $newChannelAccountNumber = '';
+
+    public string $newChannelInstructions = '';
+
+    public mixed $newChannelQrUpload = null;
 
     // 2. Billiard Tables
     /** @var array<int, string> */
@@ -105,6 +121,7 @@ new class extends Component
         $this->gcashAccountName = (string) Setting::getValue('gcash_account_name', 'Hub 97 Billiards & Restobar');
         $this->gcashAccountNumber = (string) Setting::getValue('gcash_account_number', '0917 555 0097');
         $this->gcashInstructions = (string) Setting::getValue('gcash_instructions', '');
+        $this->paymentChannels = Setting::paymentChannels();
 
         $this->loadTableState();
 
@@ -125,10 +142,147 @@ new class extends Component
         Setting::setValue('gcash_account_number', trim($this->gcashAccountNumber));
         Setting::setValue('gcash_instructions', trim($this->gcashInstructions));
 
+        $channels = Setting::paymentChannels();
+        foreach ($channels as $idx => $ch) {
+            if (($ch['id'] ?? '') === 'gcash' || $idx === 0) {
+                $channels[$idx]['account_name'] = trim($this->gcashAccountName);
+                $channels[$idx]['account_number'] = trim($this->gcashAccountNumber);
+                $channels[$idx]['instructions'] = trim($this->gcashInstructions);
+                break;
+            }
+        }
+        Setting::savePaymentChannels($channels);
+        $this->paymentChannels = Setting::paymentChannels();
+
         AuditLog::record('Settings', 'gcash_updated', "Updated GCash settings ({$this->gcashAccountName} / {$this->gcashAccountNumber}).");
 
         $this->flashType = 'success';
         $this->flashBanner = 'Updated GCash account settings.';
+    }
+
+    public function savePaymentChannel(int $index): void
+    {
+        if (! isset($this->paymentChannels[$index])) {
+            return;
+        }
+
+        $this->validate([
+            "paymentChannels.{$index}.label" => ['required', 'string', 'max:60'],
+            "paymentChannels.{$index}.account_name" => ['required', 'string', 'max:120'],
+            "paymentChannels.{$index}.account_number" => ['nullable', 'string', 'max:60'],
+            "paymentChannels.{$index}.instructions" => ['nullable', 'string', 'max:400'],
+        ]);
+
+        if (isset($this->paymentQrUploads[$index]) && $this->paymentQrUploads[$index]) {
+            $this->validate([
+                "paymentQrUploads.{$index}" => ['image', 'max:4096'],
+            ]);
+
+            $oldPath = $this->paymentChannels[$index]['qr_path'] ?? null;
+            if (is_string($oldPath) && $oldPath !== '') {
+                Storage::disk('public')->delete($oldPath);
+            }
+
+            $this->paymentChannels[$index]['qr_path'] = $this->paymentQrUploads[$index]->store('payment-qrs', 'public');
+            unset($this->paymentQrUploads[$index]);
+        }
+
+        Setting::savePaymentChannels($this->paymentChannels);
+        $this->paymentChannels = Setting::paymentChannels();
+        $this->gcashAccountName = (string) Setting::getValue('gcash_account_name', $this->gcashAccountName);
+        $this->gcashAccountNumber = (string) Setting::getValue('gcash_account_number', $this->gcashAccountNumber);
+        $this->gcashInstructions = (string) Setting::getValue('gcash_instructions', $this->gcashInstructions);
+
+        $label = $this->paymentChannels[$index]['label'] ?? 'Payment Method';
+        AuditLog::record('Settings', 'payment_channel_updated', "Updated {$label} payment & QR settings.");
+
+        $this->flashType = 'success';
+        $this->flashBanner = "Saved {$label} payment & QR settings.";
+    }
+
+    public function removePaymentChannelQr(int $index): void
+    {
+        if (! isset($this->paymentChannels[$index])) {
+            return;
+        }
+
+        $oldPath = $this->paymentChannels[$index]['qr_path'] ?? null;
+        if (is_string($oldPath) && $oldPath !== '') {
+            Storage::disk('public')->delete($oldPath);
+        }
+
+        $this->paymentChannels[$index]['qr_path'] = null;
+        Setting::savePaymentChannels($this->paymentChannels);
+        $this->paymentChannels = Setting::paymentChannels();
+
+        $this->flashType = 'success';
+        $this->flashBanner = 'Removed QR code image.';
+    }
+
+    public function addPaymentChannel(): void
+    {
+        $this->validate([
+            'newChannelLabel' => ['required', 'string', 'max:60'],
+            'newChannelAccountName' => ['required', 'string', 'max:120'],
+            'newChannelAccountNumber' => ['nullable', 'string', 'max:60'],
+            'newChannelInstructions' => ['nullable', 'string', 'max:400'],
+            'newChannelQrUpload' => ['nullable', 'image', 'max:4096'],
+        ]);
+
+        $qrPath = null;
+        if ($this->newChannelQrUpload) {
+            $qrPath = $this->newChannelQrUpload->store('payment-qrs', 'public');
+        }
+
+        $label = trim($this->newChannelLabel);
+        $this->paymentChannels[] = [
+            'id' => \Illuminate\Support\Str::slug($label).'-'.substr(uniqid(), -4),
+            'label' => $label,
+            'account_name' => trim($this->newChannelAccountName),
+            'account_number' => trim($this->newChannelAccountNumber),
+            'instructions' => trim($this->newChannelInstructions),
+            'qr_path' => $qrPath,
+            'is_active' => true,
+        ];
+
+        Setting::savePaymentChannels($this->paymentChannels);
+        $this->paymentChannels = Setting::paymentChannels();
+
+        AuditLog::record('Settings', 'payment_channel_added', "Added payment channel {$label}.");
+
+        $this->newChannelLabel = '';
+        $this->newChannelAccountName = '';
+        $this->newChannelAccountNumber = '';
+        $this->newChannelInstructions = '';
+        $this->newChannelQrUpload = null;
+
+        $this->flashType = 'success';
+        $this->flashBanner = "Added {$label} payment channel.";
+    }
+
+    public function removePaymentChannel(int $index): void
+    {
+        if (count($this->paymentChannels) <= 1 || ! isset($this->paymentChannels[$index])) {
+            $this->flashType = 'error';
+            $this->flashBanner = 'At least one payment channel must remain.';
+
+            return;
+        }
+
+        $label = $this->paymentChannels[$index]['label'] ?? 'Payment channel';
+        $oldPath = $this->paymentChannels[$index]['qr_path'] ?? null;
+        if (is_string($oldPath) && $oldPath !== '') {
+            Storage::disk('public')->delete($oldPath);
+        }
+
+        unset($this->paymentChannels[$index]);
+        Setting::savePaymentChannels($this->paymentChannels);
+        $this->paymentChannels = Setting::paymentChannels();
+
+        AuditLog::record('Settings', 'payment_channel_removed', "Removed payment channel {$label}.");
+
+        $this->flashType = 'success';
+        $this->flashBanner = "Removed {$label}.";
     }
 
     public function saveTable(int $tableId): void
@@ -189,13 +343,76 @@ new class extends Component
         $this->menuPrice = '';
         $this->menuDescription = '';
         $this->menuIsActive = true;
-        $firstInv = InventoryItem::query()->where('is_archived', false)->orderBy('name')->value('id');
+        $firstInv = $this->firstIngredientIdForCategory();
         $this->recipeRows = $firstInv ? [['inventory_item_id' => $firstInv, 'quantity' => '0.100']] : [];
+    }
+
+    private function selectedMenuCategory(): ?MenuCategory
+    {
+        return $this->menuCategoryId !== ''
+            ? MenuCategory::query()->find((int) $this->menuCategoryId)
+            : null;
+    }
+
+    private function isAlcoholicMenuCategory(?MenuCategory $category): bool
+    {
+        if ($category === null) {
+            return false;
+        }
+
+        $name = strtolower($category->name);
+
+        return str_contains($name, 'alcohol') && ! str_contains($name, 'non-alcohol');
+    }
+
+    private function firstIngredientIdForCategory(): ?int
+    {
+        $query = InventoryItem::query()->where('is_archived', false)->orderBy('name');
+        $station = $this->selectedMenuCategory()?->station;
+        if ($station !== null) {
+            $query->where('station', $station->value);
+        }
+
+        $id = $query->value('id');
+
+        return $id !== null ? (int) $id : null;
+    }
+
+    public function updatedMenuCategoryId(): void
+    {
+        $category = $this->selectedMenuCategory();
+        if ($this->isAlcoholicMenuCategory($category)) {
+            $this->recipeRows = [];
+
+            return;
+        }
+
+        $station = $category?->station;
+        $validIds = InventoryItem::query()
+            ->where('is_archived', false)
+            ->when($station !== null, fn ($q) => $q->where('station', $station->value))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $firstInv = $validIds[0] ?? null;
+
+        if ($this->recipeRows === [] && $firstInv !== null) {
+            $this->recipeRows = [['inventory_item_id' => $firstInv, 'quantity' => '0.100']];
+
+            return;
+        }
+
+        foreach ($this->recipeRows as $idx => $row) {
+            if (! in_array((int) ($row['inventory_item_id'] ?? 0), $validIds, true)) {
+                $this->recipeRows[$idx]['inventory_item_id'] = $firstInv ?? '';
+            }
+        }
     }
 
     public function addRecipeRow(): void
     {
-        $firstInv = InventoryItem::query()->where('is_archived', false)->orderBy('name')->value('id');
+        $firstInv = $this->firstIngredientIdForCategory();
         $this->recipeRows[] = ['inventory_item_id' => $firstInv ?? '', 'quantity' => '1'];
     }
 
@@ -467,12 +684,23 @@ new class extends Component
             $staffUsers = $staffUsers->filter(fn (User $u) => str_contains(mb_strtolower($u->name.' '.$u->username.' '.$u->email.' '.$u->role->label()), $needle))->values();
         }
 
+        $categories = MenuCategory::query()->orderBy('sort_order')->get();
+        $selectedCategory = $categories->firstWhere('id', (int) $this->menuCategoryId);
+        $isAlcoholicMenuCategory = $this->isAlcoholicMenuCategory($selectedCategory);
+
+        $recipeIngredients = InventoryItem::query()
+            ->where('is_archived', false)
+            ->when($selectedCategory !== null, fn ($q) => $q->where('station', $selectedCategory->station->value))
+            ->orderBy('name')
+            ->get();
+
         return [
             'tables' => $tables,
-            'categories' => MenuCategory::query()->orderBy('sort_order')->get(),
+            'categories' => $categories,
+            'isAlcoholicMenuCategory' => $isAlcoholicMenuCategory,
             'menuItems' => $menuItems,
             'inventoryItems' => $inventoryItems,
-            'allActiveInventory' => InventoryItem::query()->where('is_archived', false)->orderBy('name')->get(),
+            'recipeIngredients' => $recipeIngredients,
             'staffUsers' => $staffUsers,
         ];
     }
@@ -509,7 +737,7 @@ new class extends Component
                 'menu' => 'Menu & Recipes',
                 'inventory' => 'Inventory',
                 'tables' => 'Tables & Photos',
-                'gcash' => 'GCash Settings',
+                'gcash' => 'Payment & QR Settings',
                 'staff' => 'Staff Accounts',
             ] as $tabKey => $tabLabel)
                 <button
@@ -567,7 +795,7 @@ new class extends Component
                 <form wire:submit="saveMenuItem" class="mt-4 space-y-3.5">
                     <div>
                         <x-input-label value="Category" />
-                        <select wire:model="menuCategoryId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
+                        <select wire:model.live="menuCategoryId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
                             @foreach ($categories as $cat)
                                 <option value="{{ $cat->id }}">{{ $cat->name }} ({{ $cat->station->label() }})</option>
                             @endforeach
@@ -596,28 +824,36 @@ new class extends Component
                         <span>Active on Menu</span>
                     </label>
 
-                    <div class="border-t border-sage pt-3">
-                        <div class="flex items-center justify-between">
-                            <span class="text-xs font-semibold text-forest">Recipe Ingredients (`menu_ingredients`)</span>
-                            <button type="button" wire:click="addRecipeRow" class="text-xs font-medium text-pine hover:underline">+ Add Ingredient</button>
+                    @if ($isAlcoholicMenuCategory)
+                        <div class="rounded-lg border border-sage bg-canvas/70 px-3 py-2 text-[11px] text-charcoal/70">
+                            Alcoholic drinks do not require recipe ingredient measurements.
                         </div>
+                    @else
+                        <div class="border-t border-sage pt-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-semibold text-forest">
+                                    Recipe Ingredients ({{ $categories->firstWhere('id', (int) $menuCategoryId)?->station->label() ?? 'Station' }} Stocks)
+                                </span>
+                                <button type="button" wire:click="addRecipeRow" class="text-xs font-medium text-pine hover:underline">+ Add Ingredient</button>
+                            </div>
 
-                        <div class="mt-2 space-y-2">
-                            @foreach ($recipeRows as $idx => $row)
-                                <div class="flex items-center gap-2 rounded-lg border border-sage bg-white p-2">
-                                    <select wire:model="recipeRows.{{ $idx }}.inventory_item_id" class="block w-full rounded border-sage bg-canvas text-xs">
-                                        @foreach ($allActiveInventory as $inv)
-                                            <option value="{{ $inv->id }}">{{ $inv->name }} ({{ $inv->unit }})</option>
-                                        @endforeach
-                                    </select>
-                                    <input type="number" step="0.001" min="0.001" wire:model="recipeRows.{{ $idx }}.quantity" class="w-24 rounded border-sage bg-white text-right text-xs tabular-nums" placeholder="Qty">
-                                    @if (count($recipeRows) > 1)
-                                        <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-charcoal/50 hover:text-charcoal">✕</button>
-                                    @endif
-                                </div>
-                            @endforeach
+                            <div class="mt-2 space-y-2">
+                                @foreach ($recipeRows as $idx => $row)
+                                    <div class="flex items-center gap-2 rounded-lg border border-sage bg-white p-2">
+                                        <select wire:model="recipeRows.{{ $idx }}.inventory_item_id" class="block w-full rounded border-sage bg-canvas text-xs">
+                                            @foreach ($recipeIngredients as $inv)
+                                                <option value="{{ $inv->id }}">{{ $inv->name }} ({{ $inv->unit }})</option>
+                                            @endforeach
+                                        </select>
+                                        <input type="number" step="0.001" min="0.001" wire:model="recipeRows.{{ $idx }}.quantity" class="w-24 rounded border-sage bg-white text-right text-xs tabular-nums" placeholder="Qty">
+                                        @if (count($recipeRows) > 1)
+                                            <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-charcoal/50 hover:text-charcoal">✕</button>
+                                        @endif
+                                    </div>
+                                @endforeach
+                            </div>
                         </div>
-                    </div>
+                    @endif
 
                     <x-primary-button class="w-full text-xs">
                         {{ $editingMenuItemId ? 'Save Changes' : 'Create Menu Item' }}
@@ -865,27 +1101,153 @@ new class extends Component
         </div>
     @endif
 
-    <!-- TAB 4: GCASH SETTINGS -->
+    <!-- TAB 4: PAYMENT & QR SETTINGS -->
     @if ($activeTab === 'gcash')
-        <div class="mt-6 max-w-xl rounded-lg border border-sage bg-surface p-6">
-            <h2 class="text-base font-semibold text-forest">Hub 97 GCash Account Details</h2>
-            <p class="mt-0.5 text-xs text-charcoal/60">Displayed to customers on Step 3 (Payment) of the Online Reservation flow.</p>
+        <div class="mt-6 space-y-6">
+            <div class="rounded-lg border border-sage bg-surface p-5">
+                <h2 class="text-base font-semibold text-forest">Payment Channels &amp; Scannable QR Codes</h2>
+                <p class="mt-0.5 text-xs text-charcoal/65">
+                    Configure GCash, MariBank, Maya, or QRPh accounts and upload their QR code images. Active channels appear on Step 3 (Payment) of the Online Reservation flow.
+                </p>
+            </div>
 
-            <form wire:submit="saveGcashSettings" class="mt-4 space-y-4">
-                <div>
-                    <x-input-label value="GCash Account Name" />
-                    <x-text-input wire:model="gcashAccountName" type="text" class="mt-1 block w-full text-sm" required />
-                </div>
-                <div>
-                    <x-input-label value="GCash Mobile Number" />
-                    <x-text-input wire:model="gcashAccountNumber" type="text" class="mt-1 block w-full text-sm tabular-nums" required />
-                </div>
-                <div>
-                    <x-input-label value="Payment Instructions" />
-                    <textarea wire:model="gcashInstructions" rows="3" class="mt-1 block w-full rounded-lg border-sage bg-white text-sm focus:border-pine focus:ring-pine"></textarea>
-                </div>
-                <x-primary-button>Save Changes</x-primary-button>
-            </form>
+            <div class="grid gap-6 lg:grid-cols-2">
+                @foreach ($paymentChannels as $idx => $channel)
+                    <div wire:key="pay-ch-{{ $channel['id'] ?? $idx }}" class="rounded-lg border border-sage bg-surface p-5">
+                        <div class="flex items-center justify-between gap-2 border-b border-sage pb-3">
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm font-semibold text-forest">{{ $channel['label'] }}</span>
+                                <span @class([
+                                    'rounded-full px-2 py-0.5 text-[11px] font-semibold',
+                                    'bg-lime/25 text-forest' => $channel['is_active'] ?? true,
+                                    'bg-sage/50 text-charcoal/60' => ! ($channel['is_active'] ?? true),
+                                ])>
+                                    {{ ($channel['is_active'] ?? true) ? 'Active' : 'Hidden' }}
+                                </span>
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <label class="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-charcoal">
+                                    <input type="checkbox" wire:model="paymentChannels.{{ $idx }}.is_active" class="rounded border-sage text-forest focus:ring-pine">
+                                    Show to customers
+                                </label>
+                                @if (count($paymentChannels) > 1)
+                                    <button
+                                        type="button"
+                                        wire:click="removePaymentChannel({{ $idx }})"
+                                        class="text-xs font-medium text-red-700 hover:underline"
+                                    >
+                                        Remove
+                                    </button>
+                                @endif
+                            </div>
+                        </div>
+
+                        <div class="mt-4 grid gap-4 sm:grid-cols-12">
+                            <div class="space-y-3 sm:col-span-7">
+                                <div>
+                                    <x-input-label value="Payment Method Name" />
+                                    <x-text-input wire:model="paymentChannels.{{ $idx }}.label" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. GCash, MariBank, Maya" required />
+                                </div>
+                                <div>
+                                    <x-input-label value="Account Name" />
+                                    <x-text-input wire:model="paymentChannels.{{ $idx }}.account_name" type="text" class="mt-1 block w-full text-xs" required />
+                                </div>
+                                <div>
+                                    <x-input-label value="Account / Mobile Number (Optional)" />
+                                    <x-text-input wire:model="paymentChannels.{{ $idx }}.account_number" type="text" class="mt-1 block w-full text-xs tabular-nums" placeholder="e.g. 0917 555 0097" />
+                                </div>
+                                <div>
+                                    <x-input-label value="Instructions" />
+                                    <textarea wire:model="paymentChannels.{{ $idx }}.instructions" rows="2" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs focus:border-pine focus:ring-pine"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-col items-center justify-between rounded-lg border border-sage bg-white p-3 sm:col-span-5">
+                                <div class="w-full text-center">
+                                    <div class="text-[11px] font-semibold uppercase tracking-wider text-charcoal/60">QR Code</div>
+                                    @if (! empty($channel['qr_url']))
+                                        <img
+                                            src="{{ $channel['qr_url'] }}"
+                                            alt="{{ $channel['label'] }} QR Code"
+                                            class="mx-auto mt-2 h-36 w-36 rounded border border-sage object-contain bg-white p-1"
+                                        >
+                                    @else
+                                        <div class="mx-auto mt-2 flex h-36 w-36 flex-col items-center justify-center rounded border border-dashed border-sage bg-canvas/60 p-3 text-center text-[11px] text-charcoal/50">
+                                            No QR uploaded yet
+                                        </div>
+                                    @endif
+                                </div>
+
+                                <div class="mt-3 w-full space-y-2">
+                                    <input
+                                        type="file"
+                                        wire:model="paymentQrUploads.{{ $idx }}"
+                                        accept="image/*"
+                                        class="block w-full text-[11px] text-charcoal file:mr-2 file:rounded file:border-0 file:bg-forest/10 file:px-2 file:py-1 file:text-[11px] file:font-semibold file:text-forest hover:file:bg-forest/20"
+                                    >
+                                    <div wire:loading wire:target="paymentQrUploads.{{ $idx }}" class="text-[11px] font-medium text-pine">
+                                        Uploading QR…
+                                    </div>
+                                    <x-input-error :messages="$errors->get('paymentQrUploads.' . $idx)" class="text-[11px]" />
+                                    @if (! empty($channel['qr_url']))
+                                        <button
+                                            type="button"
+                                            wire:click="removePaymentChannelQr({{ $idx }})"
+                                            class="w-full text-center text-[11px] font-medium text-red-700 hover:underline"
+                                        >
+                                            Remove QR Image
+                                        </button>
+                                    @endif
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mt-4 flex justify-end border-t border-sage pt-3">
+                            <x-primary-button type="button" wire:click="savePaymentChannel({{ $idx }})">
+                                Save {{ $channel['label'] }}
+                            </x-primary-button>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+
+            <!-- Add New Payment Channel -->
+            <div class="rounded-lg border border-sage bg-surface p-5">
+                <h3 class="text-sm font-semibold text-forest">+ Add Another Payment Method (e.g. Maya, BPI, QRPh)</h3>
+                <form wire:submit="addPaymentChannel" class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                        <x-input-label value="Method Name" />
+                        <x-text-input wire:model="newChannelLabel" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Maya / QRPh" required />
+                        <x-input-error :messages="$errors->get('newChannelLabel')" class="mt-1" />
+                    </div>
+                    <div>
+                        <x-input-label value="Account Name" />
+                        <x-text-input wire:model="newChannelAccountName" type="text" class="mt-1 block w-full text-xs" placeholder="Hub 97 Billiards & Restobar" required />
+                        <x-input-error :messages="$errors->get('newChannelAccountName')" class="mt-1" />
+                    </div>
+                    <div>
+                        <x-input-label value="Account / Mobile Number" />
+                        <x-text-input wire:model="newChannelAccountNumber" type="text" class="mt-1 block w-full text-xs tabular-nums" placeholder="Optional for QR-only" />
+                    </div>
+                    <div>
+                        <x-input-label value="QR Code Image (Optional)" />
+                        <input
+                            type="file"
+                            wire:model="newChannelQrUpload"
+                            accept="image/*"
+                            class="mt-1 block w-full rounded-lg border border-sage bg-white p-1.5 text-xs text-charcoal"
+                        >
+                        <x-input-error :messages="$errors->get('newChannelQrUpload')" class="mt-1" />
+                    </div>
+                    <div class="sm:col-span-2 lg:col-span-3">
+                        <x-input-label value="Instructions" />
+                        <x-text-input wire:model="newChannelInstructions" type="text" class="mt-1 block w-full text-xs" placeholder="Scan the QR code to pay the exact amount, then upload your receipt screenshot." />
+                    </div>
+                    <div class="flex items-end">
+                        <x-primary-button class="w-full justify-center">Add Payment Method</x-primary-button>
+                    </div>
+                </form>
+            </div>
         </div>
     @endif
 

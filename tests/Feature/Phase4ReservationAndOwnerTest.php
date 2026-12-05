@@ -331,4 +331,48 @@ class Phase4ReservationAndOwnerTest extends TestCase
             ->assertSee('Inventory &amp; Expiry Alerts', false)
             ->assertSee('Expired');
     }
+
+    public function test_owner_can_configure_payment_qr_channels_and_customers_see_them_on_step_3(): void
+    {
+        Storage::fake('public');
+
+        $owner = User::factory()->owner()->create();
+        $this->actingAs($owner);
+
+        $qrFile = UploadedFile::fake()->image('maribank-qr.png', 400, 400);
+
+        $manage = Volt::test('owner.management-board')
+            ->set('paymentQrUploads.1', $qrFile)
+            ->call('savePaymentChannel', 1)
+            ->assertHasNoErrors()
+            ->set('newChannelLabel', 'Maya')
+            ->set('newChannelAccountName', 'Hub 97 Maya')
+            ->set('newChannelAccountNumber', '0918 222 3344')
+            ->call('addPaymentChannel')
+            ->assertHasNoErrors();
+
+        $channels = Setting::paymentChannels();
+        $this->assertCount(3, $channels);
+        $this->assertNotNull($channels[1]['qr_path']);
+        Storage::disk('public')->assertExists($channels[1]['qr_path']);
+
+        // Customer on Step 3 sees GCash, MariBank (with QR), and Maya
+        auth()->logout();
+        $table = BilliardTable::query()->firstOrFail();
+        $tomorrow = Shift::today()->addDay()->toDateString();
+
+        $flow = Volt::test('public.reservation-flow')
+            ->call('continueToDetails', [
+                ['billiard_table_id' => $table->id, 'shift_date' => $tomorrow, 'slot_hour' => 16],
+            ])
+            ->set('customerName', 'QR Customer')
+            ->set('customerMobile', '09171112233')
+            ->set('customerEmail', 'qr@example.com')
+            ->call('submitDetails')
+            ->assertSet('step', 3)
+            ->assertSee('GCash')
+            ->assertSee('MariBank')
+            ->assertSee('Maya')
+            ->assertSee('Scan with MariBank');
+    }
 }

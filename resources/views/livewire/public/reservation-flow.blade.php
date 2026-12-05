@@ -250,6 +250,10 @@ new class extends Component
             'slotLabels' => $slotLabels,
             'cells' => $matrix['cells'],
             'activeReservation' => $activeReservation,
+            'paymentChannels' => array_values(array_filter(
+                Setting::paymentChannels(),
+                fn (array $ch): bool => (bool) ($ch['is_active'] ?? true),
+            )) ?: Setting::paymentChannels(),
             'gcashAccountName' => Setting::getValue('gcash_account_name', 'Hub 97 Billiards & Restobar'),
             'gcashAccountNumber' => Setting::getValue('gcash_account_number', '0917 555 0097'),
             'gcashInstructions' => Setting::getValue('gcash_instructions', 'Send exact amount and upload your GCash receipt screenshot.'),
@@ -754,11 +758,25 @@ new class extends Component
         </div>
     @elseif ($step === 3 && $activeReservation)
         <!-- STEP 3: PAYMENT -->
-        <div class="mx-auto max-w-xl rounded-lg border border-sage bg-surface p-6 sm:p-8">
+        <div
+            x-data="{
+                selectedIdx: 0,
+                copied: false,
+                qrZoomUrl: null,
+                qrZoomLabel: '',
+                copyText(text) {
+                    if (!text || !navigator.clipboard) return;
+                    navigator.clipboard.writeText(text);
+                    this.copied = true;
+                    setTimeout(() => { this.copied = false }, 1800);
+                }
+            }"
+            class="mx-auto max-w-xl rounded-lg border border-sage bg-surface p-6 sm:p-8"
+        >
             <div class="flex items-center justify-between gap-2 border-b border-sage pb-4">
                 <div>
                     <h2 class="text-lg font-semibold text-forest">Payment</h2>
-                    <p class="text-xs text-charcoal/65">Submit your GCash payment details and receipt screenshot for {{ $activeReservation->customer_name }}</p>
+                    <p class="text-xs text-charcoal/65">Scan a QR code or send payment and upload your receipt screenshot for {{ $activeReservation->customer_name }}</p>
                 </div>
                 @if ($activeReservation->hold_expires_at)
                     <div class="rounded-lg border border-amber bg-amber/20 px-3 py-1.5 text-xs font-semibold tabular-nums text-charcoal">
@@ -768,21 +786,131 @@ new class extends Component
             </div>
 
             <div class="mt-4 rounded-lg border border-sage bg-white p-4 text-xs shadow-sm">
-                <div class="flex items-baseline justify-between">
+                <div class="flex items-baseline justify-between border-b border-sage pb-3">
                     <span class="font-medium text-charcoal/70">Total Amount to Pay</span>
                     <span class="text-xl font-bold tabular-nums text-forest">₱{{ number_format((float) $activeReservation->total_amount, 2) }}</span>
                 </div>
 
-                <div class="mt-3 space-y-1 border-t border-sage pt-3">
-                    <div><span class="text-charcoal/60">GCash Account Name:</span> <strong class="text-charcoal">{{ $gcashAccountName }}</strong></div>
-                    <div><span class="text-charcoal/60">GCash Number:</span> <strong class="tabular-nums text-forest">{{ $gcashAccountNumber }}</strong></div>
-                    <p class="pt-1 text-charcoal/65">{{ $gcashInstructions }}</p>
+                <!-- Payment Method Selector Tabs -->
+                @if (count($paymentChannels) > 0)
+                    <div class="mt-3">
+                        <div class="text-[11px] font-semibold uppercase tracking-wider text-charcoal/60">Select Payment Method</div>
+                        <div class="mt-2 flex flex-wrap gap-2">
+                            @foreach ($paymentChannels as $chIdx => $channel)
+                                <button
+                                    type="button"
+                                    x-on:click="selectedIdx = {{ $chIdx }}; copied = false"
+                                    :class="selectedIdx === {{ $chIdx }}
+                                        ? 'border-forest bg-forest text-white shadow-sm'
+                                        : 'border-sage bg-canvas text-charcoal hover:border-pine'"
+                                    class="touch-manipulation rounded-lg border px-3 py-1.5 text-xs font-semibold transition"
+                                >
+                                    {{ $channel['label'] }}
+                                </button>
+                            @endforeach
+                        </div>
+                    </div>
+
+                    @foreach ($paymentChannels as $chIdx => $channel)
+                        <div
+                            x-show="selectedIdx === {{ $chIdx }}"
+                            @if ($chIdx > 0) x-cloak @endif
+                            class="mt-4 grid items-center gap-4 border-t border-sage pt-4 sm:grid-cols-12"
+                        >
+                            <!-- Scannable QR Code -->
+                            <div class="flex flex-col items-center justify-center rounded-lg border border-sage bg-canvas/50 p-3 sm:col-span-5">
+                                @if (! empty($channel['qr_url']))
+                                    <button
+                                        type="button"
+                                        x-on:click="qrZoomUrl = '{{ $channel['qr_url'] }}'; qrZoomLabel = '{{ addslashes($channel['label']) }}'"
+                                        class="group relative block rounded-lg bg-white p-1.5 shadow-sm transition hover:ring-2 hover:ring-pine"
+                                        title="Click to enlarge QR code"
+                                    >
+                                        <img
+                                            src="{{ $channel['qr_url'] }}"
+                                            alt="{{ $channel['label'] }} Payment QR Code"
+                                            class="h-40 w-40 object-contain"
+                                        >
+                                    </button>
+                                    <div class="mt-2 text-center text-[11px] font-medium text-forest">
+                                        Scan with {{ $channel['label'] }}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        x-on:click="qrZoomUrl = '{{ $channel['qr_url'] }}'; qrZoomLabel = '{{ addslashes($channel['label']) }}'"
+                                        class="mt-0.5 text-[11px] text-pine underline hover:text-forest"
+                                    >
+                                        Enlarge QR
+                                    </button>
+                                @else
+                                    <div class="flex h-36 w-36 flex-col items-center justify-center rounded-lg border border-dashed border-sage bg-white p-3 text-center">
+                                        <svg class="h-8 w-8 text-charcoal/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 013.75 9.375v-4.5zM3.75 14.625c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5a1.125 1.125 0 01-1.125-1.125v-4.5zM13.5 4.875c0-.621.504-1.125 1.125-1.125h4.5c.621 0 1.125.504 1.125 1.125v4.5c0 .621-.504 1.125-1.125 1.125h-4.5A1.125 1.125 0 0113.5 9.375v-4.5z" />
+                                            <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 6.75h.75v.75h-.75v-.75zM6.75 16.5h.75v.75h-.75v-.75zM16.5 6.75h.75v.75h-.75v-.75zM13.5 13.5h.75v.75h-.75v-.75zM13.5 19.5h.75v.75h-.75v-.75zM19.5 13.5h.75v.75h-.75v-.75zM19.5 19.5h.75v.75h-.75v-.75zM16.5 16.5h.75v.75h-.75v-.75z" />
+                                        </svg>
+                                        <span class="mt-2 text-[11px] text-charcoal/55">{{ $channel['label'] }} QR not uploaded yet</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            <!-- Account Details -->
+                            <div class="space-y-2 sm:col-span-7">
+                                <div>
+                                    <span class="text-charcoal/60">{{ $channel['label'] }} Account Name:</span>
+                                    <div class="mt-0.5 font-semibold text-charcoal">{{ $channel['account_name'] }}</div>
+                                </div>
+                                @if (! empty($channel['account_number']))
+                                    <div>
+                                        <span class="text-charcoal/60">Account / Mobile Number:</span>
+                                        <div class="mt-0.5 flex items-center gap-2">
+                                            <strong class="text-sm tabular-nums text-forest">{{ $channel['account_number'] }}</strong>
+                                            <button
+                                                type="button"
+                                                x-on:click="copyText('{{ addslashes($channel['account_number']) }}')"
+                                                class="rounded border border-sage bg-canvas px-2 py-0.5 text-[11px] font-medium text-charcoal hover:border-pine"
+                                            >
+                                                <span x-show="!copied">Copy</span>
+                                                <span x-cloak x-show="copied" class="text-selected">Copied</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                @endif
+                                @if (! empty($channel['instructions']))
+                                    <p class="pt-1 leading-relaxed text-charcoal/70">{{ $channel['instructions'] }}</p>
+                                @endif
+                            </div>
+                        </div>
+                    @endforeach
+                @endif
+            </div>
+
+            <!-- QR Zoom Lightbox Modal -->
+            <div
+                x-cloak
+                x-show="qrZoomUrl !== null"
+                x-on:click.self="qrZoomUrl = null"
+                x-on:keydown.escape.window="qrZoomUrl = null"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/70 p-4"
+            >
+                <div class="w-full max-w-sm rounded-lg border border-sage bg-white p-5 text-center shadow-sm">
+                    <div class="flex items-center justify-between border-b border-sage pb-3">
+                        <h3 class="text-sm font-semibold text-forest"><span x-text="qrZoomLabel"></span> QR Code</h3>
+                        <button type="button" x-on:click="qrZoomUrl = null" class="text-xs font-semibold text-charcoal/60 hover:text-charcoal">Close</button>
+                    </div>
+                    <img :src="qrZoomUrl" :alt="qrZoomLabel + ' QR Code'" class="mx-auto mt-4 max-h-80 w-full object-contain">
+                    <p class="mt-3 text-xs text-charcoal/65">Amount to pay: <strong class="tabular-nums text-forest">₱{{ number_format((float) $activeReservation->total_amount, 2) }}</strong></p>
                 </div>
             </div>
 
             <form wire:submit="submitPayment" class="mt-5 space-y-4">
+                @if ($errors->has('reservation') || $errors->has('gcash_reference'))
+                    <div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
+                        {{ $errors->first('reservation') ?: $errors->first('gcash_reference') }}
+                    </div>
+                @endif
+
                 <div>
-                    <x-input-label for="gcash_ref" value="GCash Reference Number" />
+                    <x-input-label for="gcash_ref" value="Payment Reference Number" />
                     <x-text-input id="gcash_ref" wire:model="gcashReference" type="text" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 9012345678901" required />
                     <x-input-error :messages="$errors->get('gcashReference')" class="mt-1" />
                 </div>
@@ -801,14 +929,14 @@ new class extends Component
 
                             try {
                                 const bmp = await createImageBitmap(file);
-                                const maxDim = 1400;
+                                const maxDim = 1000;
                                 const scale = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
                                 const canvas = document.createElement('canvas');
                                 canvas.width = Math.round(bmp.width * scale);
                                 canvas.height = Math.round(bmp.height * scale);
                                 const ctx = canvas.getContext('2d');
                                 ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-                                const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+                                const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
 
                                 await $wire.set('paymentScreenshotData', dataUrl, false);
                                 this.uploading = false;

@@ -1296,6 +1296,13 @@ new class extends Component
                                                         <button type="button" @click="tapItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
                                                     </div>
                                                     <span class="w-16 text-right text-xs font-semibold tabular-nums text-charcoal" x-text="formatPeso(line.total)"></span>
+                                                    <button
+                                                        type="button"
+                                                        @click="delete draftCart[line.id]; cartNotice = ''"
+                                                        class="touch-manipulation rounded p-1 text-xs font-semibold text-charcoal/45 transition hover:bg-red-50 hover:text-red-700"
+                                                        title="Remove item"
+                                                        aria-label="Remove item"
+                                                    >✕</button>
                                                 </div>
                                             </div>
                                         </div>

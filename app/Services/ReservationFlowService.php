@@ -98,7 +98,7 @@ class ReservationFlowService
 
     private function storeBase64Proof(string $code, string $dataUrl): string
     {
-        if (! preg_match('/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/s', $dataUrl, $matches)) {
+        if (! preg_match('/^data:image\/(jpeg|jpg|pjpeg|jfif|png|webp);base64,(.+)$/s', $dataUrl, $matches)) {
             throw ValidationException::withMessages(['paymentScreenshot' => 'Please upload a valid JPG, PNG, or WebP screenshot.']);
         }
 
@@ -111,7 +111,7 @@ class ReservationFlowService
             throw ValidationException::withMessages(['paymentScreenshot' => 'Uploaded file is not a valid image.']);
         }
 
-        $ext = $matches[1] === 'jpeg' ? 'jpg' : $matches[1];
+        $ext = in_array($matches[1], ['jpeg', 'pjpeg', 'jfif'], true) ? 'jpg' : $matches[1];
         $path = "{$code}/proof-".uniqid('', true).".{$ext}";
         Storage::disk('payment-proofs')->put($path, $binary);
 
