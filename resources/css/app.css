@@ -43,6 +43,61 @@
     display: none !important;
 }
 
+@keyframes hub97-fade-up {
+    from {
+        opacity: 0;
+        transform: translateY(16px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes hub97-hero-zoom {
+    from {
+        opacity: 0.7;
+        transform: scale(1.06);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+.animate-hub97-fade-up {
+    animation: hub97-fade-up 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-hub97-hero-zoom {
+    animation: hub97-hero-zoom 1.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-delay-100 {
+    animation-delay: 100ms;
+}
+
+.animate-delay-200 {
+    animation-delay: 200ms;
+}
+
+.animate-delay-300 {
+    animation-delay: 320ms;
+}
+
+.animate-delay-400 {
+    animation-delay: 420ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .animate-hub97-fade-up,
+    .animate-hub97-hero-zoom {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+    }
+}
+
 @media print {
     nav,
     .no-print {

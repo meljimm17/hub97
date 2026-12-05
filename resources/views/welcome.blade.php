@@ -5,7 +5,7 @@
             <img
                 src="{{ asset('images/hub97-hero.webp') }}"
                 alt="Hub 97 Billiards, Café, and Restobar"
-                class="absolute inset-0 h-full w-full object-cover object-center"
+                class="animate-hub97-hero-zoom absolute inset-0 h-full w-full object-cover object-center"
             >
             <!-- Darker overlay for crisp text readability -->
             <div class="absolute inset-0 bg-gradient-to-b from-black/55 via-black/55 to-black/75"></div>
@@ -16,13 +16,13 @@
                 <img
                     src="{{ asset('images/hub97-wordmark.png') }}"
                     alt="HUB97"
-                    class="h-auto w-64 select-none drop-shadow-[0_6px_24px_rgba(0,0,0,0.75)] sm:w-80 lg:w-96"
+                    class="animate-hub97-fade-up animate-delay-100 h-auto w-64 select-none drop-shadow-[0_6px_24px_rgba(0,0,0,0.75)] sm:w-80 lg:w-96"
                 >
-                <p class="mt-3 text-xs font-extrabold uppercase tracking-[0.26em] text-white/95 drop-shadow sm:text-sm">
+                <p class="animate-hub97-fade-up animate-delay-200 mt-3 text-xs font-extrabold uppercase tracking-[0.26em] text-white/95 drop-shadow sm:text-sm">
                     BILLIARDS. DARTS. BOARDS. KTV. DINE.
                 </p>
 
-                <div class="mt-8 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+                <div class="animate-hub97-fade-up animate-delay-300 mt-8 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
                     <a
                         href="{{ route('reserve') }}"
                         wire:navigate
@@ -43,7 +43,7 @@
     </section>
 
     <!-- ABOUT HUB 97 INTRODUCTION (clean rounded overlap into Butter Cream) -->
-    <section class="relative z-20 -mt-8 rounded-t-[28px] bg-canvas">
+    <section class="animate-hub97-fade-up animate-delay-400 relative z-20 -mt-8 rounded-t-[28px] bg-canvas">
         <div class="mx-auto max-w-7xl px-4 pb-16 pt-12 sm:px-6 lg:px-8">
         <div class="grid items-center gap-10 lg:grid-cols-12">
             <div class="lg:col-span-6">
@@ -65,14 +65,14 @@
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2 lg:col-span-6">
-                <div class="rounded-lg border border-sage bg-surface p-6">
+                <div class="rounded-lg border border-sage bg-surface p-6 transition duration-300 hover:-translate-y-0.5 hover:border-pine/50">
                     <div class="text-xs font-semibold uppercase tracking-wide text-pine">Standard Tables</div>
                     <div class="mt-1 text-lg font-semibold text-forest">Table 1 – Table 3</div>
                     <p class="mt-2 text-xs leading-relaxed text-charcoal/70">Tournament-grade felt and lighting for casual games and friendly matches.</p>
                     <div class="mt-4 text-xl font-bold tabular-nums text-charcoal">₱150.00 <span class="text-xs font-normal text-charcoal/60">/ hour</span></div>
                 </div>
 
-                <div class="rounded-lg border border-sage bg-surface p-6">
+                <div class="rounded-lg border border-sage bg-surface p-6 transition duration-300 hover:-translate-y-0.5 hover:border-pine/50">
                     <div class="text-xs font-semibold uppercase tracking-wide text-pine">Private Lounge</div>
                     <div class="mt-1 text-lg font-semibold text-forest">VIP 1 – VIP 2</div>
                     <p class="mt-2 text-xs leading-relaxed text-charcoal/70">Spacious VIP rooms tailored for groups, celebrations, and uninterrupted play.</p>
