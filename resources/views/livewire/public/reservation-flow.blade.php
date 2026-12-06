@@ -391,8 +391,8 @@ new class extends Component
     <!-- STEP 1: MULTI-TABLE TIME MATRIX -->
     @if ($step === 1)
         <div class="grid items-start gap-6 lg:grid-cols-12">
-            <div class="lg:col-span-8">
-                <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
+            <div class="min-w-0 lg:col-span-8">
+                <div class="min-w-0 rounded-lg border border-sage bg-surface p-4 sm:p-5">
                     <!-- DESKTOP DATE SELECTION BAR + INTERACTIVE CALENDAR POPOVER -->
                     <div
                         x-data="{
@@ -534,7 +534,7 @@ new class extends Component
                     </div>
 
                     <!-- MOBILE DATE SELECTION BAR (14-Day Horizontal Strip + Amber Selected Card) -->
-                    <div class="md:hidden">
+                    <div class="min-w-0 md:hidden">
                         <div class="flex items-center justify-between">
                             <span class="text-sm font-semibold text-forest">{{ $dateObj->format('F Y') }}</span>
                             <label class="relative inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal">
@@ -548,14 +548,14 @@ new class extends Component
                             </label>
                         </div>
 
-                        <div class="mt-3 flex gap-2 overflow-x-auto pb-1">
+                        <div class="mt-3 flex w-full gap-2 overflow-x-auto pb-1">
                             @foreach ($mobileDays as $md)
                                 @php $isSel = $md['date'] === $dateObj->toDateString(); @endphp
                                 <button
                                     type="button"
                                     wire:click="selectDate('{{ $md['date'] }}')"
                                     @class([
-                                        'touch-manipulation flex min-w-[56px] flex-col items-center rounded-lg border px-2.5 py-2 text-xs transition',
+                                        'touch-manipulation flex min-w-[56px] shrink-0 flex-col items-center rounded-lg border px-2.5 py-2 text-xs transition',
                                         'border-amber bg-amber font-bold text-charcoal shadow-sm' => $isSel,
                                         'border-sage bg-white text-charcoal/80' => ! $isSel,
                                     ])
@@ -588,11 +588,11 @@ new class extends Component
                     @enderror
 
                     <!-- MULTI-TABLE TIME MATRIX -->
-                    <div class="mt-4 overflow-x-auto rounded-lg border border-sage bg-white">
+                    <div class="mt-4 w-full overflow-x-auto rounded-lg border border-sage bg-white">
                         <table class="min-w-full border-collapse text-xs">
                             <thead>
                                 <tr class="border-b border-sage bg-surface/80">
-                                    <th class="sticky left-0 z-10 border-r border-sage bg-surface px-3 py-3 text-left font-semibold text-charcoal">
+                                    <th class="sticky left-0 z-10 whitespace-nowrap border-r border-sage bg-surface px-3 py-3 text-left font-semibold text-charcoal">
                                         Time Slot
                                     </th>
                                     @foreach ($tables as $table)
