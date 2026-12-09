@@ -301,6 +301,23 @@ new class extends Component
         }
     }
 
+    public function acknowledgeTabPickups(int $tabId, KitchenService $kitchenService): void
+    {
+        $items = OrderItem::query()
+            ->where('station', Station::Kitchen->value)
+            ->where('kitchen_status', KitchenStatus::Served->value)
+            ->whereNull('picked_up_at')
+            ->whereHas('order', fn ($q) => $q->where('tab_id', $tabId)
+                ->where('status', OrderStatus::Confirmed->value))
+            ->get();
+
+        foreach ($items as $item) {
+            $kitchenService->acknowledgePickup($item);
+        }
+
+        $this->flashBanner = 'Marked tab dishes as Picked Up.';
+    }
+
     public function prepareBarItem(int $orderItemId, PosOrderService $posService): void
     {
         $item = OrderItem::query()->findOrFail($orderItemId);
@@ -586,7 +603,7 @@ new class extends Component
 }; ?>
 
 <div
-    wire:poll.15s.visible
+    wire:poll.5s.visible
     x-on:round-confirmed.window="draftCart = {}; cartNotice = ''; sessionStorage.removeItem('hub97_pos_draft')"
     x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
     x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''"
@@ -1217,18 +1234,51 @@ new class extends Component
                 </div>
 
                 @if ($openTabs->isNotEmpty())
-                    <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+                    <div class="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-charcoal/70">
+                        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-amber"></span> In Queue</span>
+                        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-sky-500"></span> Preparing</span>
+                        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-selected"></span> Serving</span>
+                        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-forest"></span> Selected</span>
+                    </div>
+
+                    <div class="mt-2 flex gap-1.5 overflow-x-auto pb-1">
                         @foreach ($openTabs as $tabItem)
+                            @php
+                                $isSelectedTab = $selectedTab?->id === $tabItem->id;
+                                $confirmedOrders = $tabItem->orders->where('status', OrderStatus::Confirmed);
+                                $tabItems = $confirmedOrders->flatMap->items;
+                                $hasReadyToServe = $tabItems->contains(fn ($i) => $i->kitchen_status === KitchenStatus::Served && $i->picked_up_at === null);
+                                $hasPreparingStarted = $tabItems->contains(fn ($i) => $i->kitchen_status === KitchenStatus::Preparing && $i->prepared_at !== null);
+                                $hasInQueue = $tabItems->contains(fn ($i) => $i->kitchen_status === KitchenStatus::Preparing && $i->prepared_at === null);
+
+                                $tabStatus = $isSelectedTab
+                                    ? 'selected'
+                                    : ($hasReadyToServe
+                                        ? 'serving'
+                                        : ($hasPreparingStarted
+                                            ? 'preparing'
+                                            : ($hasInQueue ? 'queue' : 'idle')));
+                            @endphp
                             <button
                                 type="button"
                                 @click="draftCart = {}; $wire.selectTab({{ $tabItem->id }})"
                                 @class([
-                                    'whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                                    'bg-forest text-white shadow-sm' => $selectedTab?->id === $tabItem->id,
-                                    'border border-sage bg-white text-charcoal hover:border-pine' => $selectedTab?->id !== $tabItem->id,
+                                    'touch-manipulation inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $tabStatus === 'selected',
+                                    'border border-sky-300 bg-sky-50 text-sky-900 hover:border-sky-500' => $tabStatus === 'preparing',
+                                    'border border-amber bg-amber/20 text-charcoal hover:border-pine' => $tabStatus === 'queue',
+                                    'border border-selected/40 bg-lime/15 text-forest hover:border-selected' => $tabStatus === 'serving',
+                                    'border border-sage bg-white text-charcoal hover:border-pine' => $tabStatus === 'idle',
                                 ])
                             >
-                                {{ $tabItem->customer_name }}
+                                @if ($tabStatus === 'preparing')
+                                    <span class="h-2 w-2 rounded-full bg-sky-500"></span>
+                                @elseif ($tabStatus === 'queue')
+                                    <span class="h-2 w-2 rounded-full bg-amber"></span>
+                                @elseif ($tabStatus === 'serving')
+                                    <span class="h-2 w-2 rounded-full bg-selected"></span>
+                                @endif
+                                <span>{{ $tabItem->customer_name }}</span>
                                 <span class="opacity-70">({{ $tabItem->type->value === 'table' ? 'Table' : 'Counter' }})</span>
                             </button>
                         @endforeach
@@ -1236,6 +1286,15 @@ new class extends Component
                 @endif
 
                 @if ($selectedTab && $billingPreview)
+                    @php
+                        $selectedReadyCount = $selectedTab->orders
+                            ->where('status', OrderStatus::Confirmed)
+                            ->flatMap->items
+                            ->where('station', Station::Kitchen->value)
+                            ->where('kitchen_status', KitchenStatus::Served->value)
+                            ->whereNull('picked_up_at')
+                            ->count();
+                    @endphp
                     <div class="mt-4 space-y-4">
                         <div class="rounded-lg border border-sage bg-white p-3.5 shadow-sm">
                             <div class="flex items-start justify-between gap-2">
@@ -1243,11 +1302,25 @@ new class extends Component
                                     <div class="text-sm font-semibold text-charcoal">{{ $selectedTab->customer_name }}</div>
                                     <div class="text-xs tabular-nums text-charcoal/55">{{ $selectedTab->code }} · {{ $selectedTab->type->label() }}</div>
                                 </div>
-                                @if ($selectedTab->tableSession)
-                                    <span class="rounded-full border border-sage bg-surface px-2.5 py-0.5 text-[11px] font-medium text-forest">
-                                        {{ $selectedTab->tableSession->status->label() }}
-                                    </span>
-                                @endif
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    @if ($selectedReadyCount > 0)
+                                        <button
+                                            type="button"
+                                            wire:click="acknowledgeTabPickups({{ $selectedTab->id }})"
+                                            wire:loading.attr="disabled"
+                                            wire:target="acknowledgeTabPickups"
+                                            class="touch-manipulation inline-flex items-center gap-1 rounded-lg bg-selected px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-forest disabled:opacity-50"
+                                        >
+                                            <span wire:loading.remove wire:target="acknowledgeTabPickups">Picked Up ✓ ({{ $selectedReadyCount }})</span>
+                                            <span wire:loading wire:target="acknowledgeTabPickups">Saving…</span>
+                                        </button>
+                                    @endif
+                                    @if ($selectedTab->tableSession)
+                                        <span class="rounded-full border border-sage bg-surface px-2.5 py-0.5 text-[11px] font-medium text-forest">
+                                            {{ $selectedTab->tableSession->status->label() }}
+                                        </span>
+                                    @endif
+                                </div>
                             </div>
 
                             @if ($selectedTab->tableSession && $selectedTab->tableSession->segments->isNotEmpty())
