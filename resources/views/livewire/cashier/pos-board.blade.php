@@ -1301,13 +1301,13 @@ new class extends Component
                                 $hasPreparingStarted = $tabItems->contains(fn ($i) => $i->kitchen_status === KitchenStatus::Preparing && $i->prepared_at !== null);
                                 $hasInQueue = $tabItems->contains(fn ($i) => $i->kitchen_status === KitchenStatus::Preparing && $i->prepared_at === null);
 
-                                $tabStatus = $isSelectedTab
-                                    ? 'selected'
-                                    : ($hasReadyToServe
-                                        ? 'serving'
-                                        : ($hasPreparingStarted
-                                            ? 'preparing'
-                                            : ($hasInQueue ? 'queue' : 'idle')));
+                                $liveState = $hasReadyToServe
+                                    ? 'serving'
+                                    : ($hasPreparingStarted
+                                        ? 'preparing'
+                                        : ($hasInQueue ? 'queue' : 'idle'));
+
+                                $tabStatus = $isSelectedTab ? 'selected' : $liveState;
                             @endphp
                             <button
                                 type="button"
@@ -1315,18 +1315,21 @@ new class extends Component
                                 @class([
                                     'touch-manipulation inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition',
                                     'bg-forest text-white shadow-sm' => $tabStatus === 'selected',
+                                    'ring-2 ring-sky-400' => $isSelectedTab && $liveState === 'preparing',
+                                    'ring-2 ring-amber' => $isSelectedTab && $liveState === 'queue',
+                                    'ring-2 ring-lime' => $isSelectedTab && $liveState === 'serving',
                                     'border border-sky-300 bg-sky-50 text-sky-900 hover:border-sky-500' => $tabStatus === 'preparing',
                                     'border border-amber bg-amber/20 text-charcoal hover:border-pine' => $tabStatus === 'queue',
                                     'border border-selected/40 bg-lime/15 text-forest hover:border-selected' => $tabStatus === 'serving',
                                     'border border-sage bg-white text-charcoal hover:border-pine' => $tabStatus === 'idle',
                                 ])
                             >
-                                @if ($tabStatus === 'preparing')
-                                    <span class="h-2 w-2 rounded-full bg-sky-500"></span>
-                                @elseif ($tabStatus === 'queue')
+                                @if ($liveState === 'preparing')
+                                    <span class="h-2 w-2 rounded-full bg-sky-400"></span>
+                                @elseif ($liveState === 'queue')
                                     <span class="h-2 w-2 rounded-full bg-amber"></span>
-                                @elseif ($tabStatus === 'serving')
-                                    <span class="h-2 w-2 rounded-full bg-selected"></span>
+                                @elseif ($liveState === 'serving')
+                                    <span class="h-2 w-2 rounded-full bg-lime"></span>
                                 @endif
                                 <span>{{ $tabItem->customer_name }}</span>
                                 <span class="opacity-70">({{ $tabItem->type->value === 'table' ? 'Table' : 'Counter' }})</span>
