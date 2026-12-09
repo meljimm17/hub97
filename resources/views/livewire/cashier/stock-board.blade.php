@@ -40,6 +40,9 @@ new class extends Component
 
     public string $newIngExpiresAt = '';
 
+    /** @var list<string> */
+    public array $newIngCategories = ['Coffee & Non-Alcoholic'];
+
     // 2. Quick Bar Restock
     /** @var array<int, string> */
     public array $restockQty = [];
@@ -102,6 +105,7 @@ new class extends Component
             'newIngMin' => ['required', 'numeric', 'min:0'],
             'newIngCost' => ['nullable', 'numeric', 'min:0'],
             'newIngExpiresAt' => ['nullable', 'date'],
+            'newIngCategories' => ['required', 'array', 'min:1'],
         ]);
 
         $item = DB::transaction(function () use ($validated): InventoryItem {
@@ -109,6 +113,7 @@ new class extends Component
             $item = InventoryItem::query()->create([
                 'name' => trim($validated['newIngName']),
                 'station' => Station::Bar,
+                'category_tags' => array_values($validated['newIngCategories']),
                 'unit' => trim($validated['newIngUnit']),
                 'stock_qty' => $qty,
                 'min_qty' => round((float) $validated['newIngMin'], 3),
@@ -286,16 +291,20 @@ new class extends Component
         $selectedCat = $barCategories->firstWhere('id', (int) $this->drinkCategoryId);
         $isAlcoholicCategory = $this->isAlcoholicCategory($selectedCat);
 
+        $barIngredients = InventoryItem::query()
+            ->where('is_archived', false)
+            ->where('station', Station::Bar->value)
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (InventoryItem $inv) => $selectedCat ? $inv->belongsToMenuCategory($selectedCat) : true)
+            ->values();
+
         return [
             'shiftDate' => $shiftDate,
             'items' => $items,
             'barCategories' => $barCategories,
             'isAlcoholicCategory' => $isAlcoholicCategory,
-            'barIngredients' => InventoryItem::query()
-                ->where('is_archived', false)
-                ->where('station', Station::Bar->value)
-                ->orderBy('name')
-                ->get(),
+            'barIngredients' => $barIngredients,
             'itemsMeta' => $itemsMeta,
             'lowCount' => $lowCount,
             'movements' => $movements,
@@ -507,6 +516,21 @@ new class extends Component
                     <x-input-label value="Ingredient Name" />
                     <x-text-input wire:model="newIngName" type="text" placeholder="e.g. Vanilla Syrup, Oat Milk, Matcha Powder" class="mt-1 block w-full text-xs" required />
                     <x-input-error :messages="$errors->get('newIngName')" class="mt-1" />
+                </div>
+
+                <div>
+                    <x-input-label value="Ingredient Category (Coffee or Cocktails)" />
+                    <div class="mt-1.5 flex flex-wrap gap-3 rounded-lg border border-sage bg-white px-3 py-2">
+                        <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
+                            <input type="checkbox" wire:model="newIngCategories" value="Coffee & Non-Alcoholic" class="rounded border-sage text-forest focus:ring-pine">
+                            <span>Coffee &amp; Non-Alcoholic</span>
+                        </label>
+                        <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
+                            <input type="checkbox" wire:model="newIngCategories" value="Alcoholic Drinks" class="rounded border-sage text-forest focus:ring-pine">
+                            <span>Cocktails / Alcoholic Drinks</span>
+                        </label>
+                    </div>
+                    <x-input-error :messages="$errors->get('newIngCategories')" class="mt-1" />
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">

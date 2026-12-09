@@ -2,6 +2,7 @@
 
 use App\Enums\Station;
 use App\Models\InventoryItem;
+use App\Models\MenuCategory;
 use App\Models\SupplyReceiving;
 use App\Services\KitchenService;
 use App\Support\Shift;
@@ -16,6 +17,9 @@ new class extends Component
 
     public ?string $flashBanner = null;
 
+    /**
+     * @param  list<string>  $categoryTags
+     */
     public function createRawIngredient(
         string $name,
         string $unit,
@@ -23,6 +27,7 @@ new class extends Component
         float $minQty,
         string $unitCost,
         KitchenService $kitchenService,
+        array $categoryTags = [],
     ): void {
         $cost = trim($unitCost) !== '' ? (float) $unitCost : null;
         $item = $kitchenService->createRawIngredient(
@@ -32,6 +37,7 @@ new class extends Component
             initialQty: $initialQty,
             minQty: $minQty,
             unitCost: $cost,
+            categoryTags: $categoryTags,
         );
 
         $this->dispatch('raw-ingredient-created');
@@ -101,6 +107,11 @@ new class extends Component
         return [
             'shiftDate' => $shiftDate,
             'kitchenItems' => $kitchenItems,
+            'kitchenCategories' => MenuCategory::query()
+                ->where('station', Station::Kitchen->value)
+                ->orderBy('sort_order')
+                ->pluck('name')
+                ->all(),
             'itemsMeta' => $itemsMeta,
             'selectOptions' => $selectOptions,
             'lowCount' => $lowCount,
@@ -111,7 +122,7 @@ new class extends Component
 
 <div
     x-on:receiving-recorded.window="resetForm()"
-    x-on:raw-ingredient-created.window="newIngModal = false; newIngName = ''; newIngQty = ''; newIngMin = ''; newIngCost = ''"
+    x-on:raw-ingredient-created.window="newIngModal = false; newIngName = ''; newIngQty = ''; newIngMin = ''; newIngCost = ''; newIngCategories = []"
     x-data="{
         lowOnly: false,
         q: '',
@@ -123,6 +134,7 @@ new class extends Component
         newIngModal: false,
         newIngName: '',
         newIngUnit: 'kg',
+        newIngCategories: [],
         newIngQty: '',
         newIngMin: '1',
         newIngCost: '',
@@ -434,11 +446,23 @@ new class extends Component
             <h3 class="text-base font-semibold text-forest">Add New Raw Kitchen Ingredient</h3>
             <p class="mt-1 text-xs text-charcoal/60">Use base units like <strong>pcs</strong> (e.g. Chicken Wings, Fresh Egg) or <strong>kg</strong> (e.g. Beef Chuck — 100g = 0.100 kg).</p>
 
-            <form @submit.prevent="$wire.createRawIngredient(newIngName, newIngUnit, parseFloat(newIngQty || 0), parseFloat(newIngMin || 0), newIngCost)" class="mt-4 space-y-3.5">
+            <form @submit.prevent="$wire.createRawIngredient(newIngName, newIngUnit, parseFloat(newIngQty || 0), parseFloat(newIngMin || 0), newIngCost, newIngCategories)" class="mt-4 space-y-3.5">
                 <div>
                     <x-input-label value="Raw Ingredient Name" />
                     <x-text-input x-model="newIngName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Beef Brisket / Chicken Wings" required />
                     <x-input-error :messages="$errors->get('name')" class="mt-1" />
+                </div>
+
+                <div>
+                    <x-input-label value="Menu Categories (Select one or more)" />
+                    <div class="mt-1.5 flex flex-wrap gap-2 rounded-lg border border-sage bg-white p-2.5">
+                        @foreach ($kitchenCategories as $kCat)
+                            <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
+                                <input type="checkbox" x-model="newIngCategories" value="{{ $kCat }}" class="rounded border-sage text-forest focus:ring-pine">
+                                <span>{{ $kCat }}</span>
+                            </label>
+                        @endforeach
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">

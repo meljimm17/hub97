@@ -196,6 +196,7 @@ new class extends Component
     </div>
 
     <!-- Tickets Grid -->
+    @php $queuePos = 0; @endphp
     <div class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         @foreach ($orders as $order)
             @php
@@ -203,6 +204,9 @@ new class extends Component
                 $activeSegment = $tab?->tableSession?->segments?->sortByDesc('id')->first();
                 $tableLabel = $activeSegment?->table?->name;
                 $pendingItems = $order->items->where('kitchen_status', KitchenStatus::Preparing)->count();
+                if ($pendingItems > 0) {
+                    $queuePos++;
+                }
             @endphp
 
             <div
@@ -218,6 +222,11 @@ new class extends Component
                     <div class="flex items-start justify-between gap-3 border-b border-sage pb-3">
                         <div class="min-w-0">
                             <div class="flex items-center gap-2">
+                                @if ($pendingItems > 0)
+                                    <span class="inline-flex h-6 min-w-[2.25rem] shrink-0 items-center justify-center rounded-md bg-forest px-2 text-xs font-bold tabular-nums text-white shadow-xs">
+                                        #{{ $queuePos }}
+                                    </span>
+                                @endif
                                 <span class="truncate text-sm font-semibold text-forest">
                                     {{ $tableLabel ? "{$tableLabel} · {$tab->customer_name}" : ($tab?->customer_name ?? 'Counter Order') }}
                                 </span>

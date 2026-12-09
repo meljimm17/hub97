@@ -128,6 +128,7 @@ new class extends Component
         $updated = $sessionService->transferTable($session, $destination, auth()->user());
         $this->selectedTabId = $updated->tab?->id ?? $this->selectedTabId;
         $this->transferSessionId = null;
+        $this->dispatch('table-transferred');
         $this->flashBanner = "Transferred {$updated->customer_name} to {$destination->name} (new segment opened).";
     }
 
@@ -693,9 +694,9 @@ new class extends Component
             this.walkInNote = '';
             this.walkInModal = true;
         },
-        openTransfer(sessionId) {
+        openTransfer(sessionId, defaultDestId = null) {
             this.transferSessionId = sessionId;
-            this.transferDestId = {{ $vacantTables->first()?->id ?? 'null' }};
+            this.transferDestId = defaultDestId ? String(defaultDestId) : null;
             this.transferModal = true;
         },
         openCheckoutInstant(totalDue) {
@@ -983,7 +984,7 @@ new class extends Component
 
                                 <button
                                     type="button"
-                                    @click="openTransfer({{ $activeSession->id }})"
+                                    @click="openTransfer({{ $activeSession->id }}, {{ $vacantTables->first()?->id ?? 'null' }})"
                                     class="touch-manipulation rounded-lg border border-sage bg-white px-2.5 py-2 text-xs font-medium text-charcoal transition hover:border-pine hover:text-forest"
                                 >
                                     Transfer
@@ -1494,14 +1495,19 @@ new class extends Component
     </div>
 
     <!-- MODAL 2: INSTANT TRANSFER TABLE -->
-    <div x-cloak x-show="transferModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+    <div
+        x-cloak
+        x-show="transferModal"
+        x-on:table-transferred.window="transferModal = false"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4"
+    >
         <div @click.outside="transferModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
             <h3 class="text-base font-semibold text-forest">Transfer Active Table Session</h3>
             <p class="mt-1 text-xs text-charcoal/60">
                 Closes the current segment at its snapshotted rate and immediately opens a new segment on the destination table (zero erasures).
             </p>
 
-            <form @submit.prevent="$wire.confirmTransferQuick(transferSessionId, Number(transferDestId || 0)).then(() => { transferModal = false })" class="mt-4 space-y-4">
+            <form @submit.prevent="$wire.confirmTransferQuick(transferSessionId, Number(transferDestId || 0))" class="mt-4 space-y-4">
                 <div>
                     <x-input-label value="Select Vacant Destination Table" />
                     <div class="mt-2 space-y-2">

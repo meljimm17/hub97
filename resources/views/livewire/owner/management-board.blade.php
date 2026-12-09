@@ -94,6 +94,9 @@ new class extends Component
 
     public string $invStation = 'kitchen';
 
+    /** @var list<string> */
+    public array $invCategoryTags = [];
+
     public string $invUnit = 'kg';
 
     public string $invStockQty = '0';
@@ -372,15 +375,18 @@ new class extends Component
 
     private function firstIngredientIdForCategory(): ?int
     {
-        $query = InventoryItem::query()->where('is_archived', false)->orderBy('name');
-        $station = $this->selectedMenuCategory()?->station;
-        if ($station !== null) {
-            $query->where('station', $station->value);
+        $category = $this->selectedMenuCategory();
+        $items = InventoryItem::query()
+            ->where('is_archived', false)
+            ->when($category !== null, fn ($q) => $q->where('station', $category->station->value))
+            ->orderBy('name')
+            ->get();
+
+        if ($category !== null) {
+            $items = $items->filter(fn (InventoryItem $inv) => $inv->belongsToMenuCategory($category))->values();
         }
 
-        $id = $query->value('id');
-
-        return $id !== null ? (int) $id : null;
+        return $items->first()?->id;
     }
 
     public function updatedMenuCategoryId(): void
@@ -392,13 +398,17 @@ new class extends Component
             return;
         }
 
-        $station = $category?->station;
-        $validIds = InventoryItem::query()
+        $items = InventoryItem::query()
             ->where('is_archived', false)
-            ->when($station !== null, fn ($q) => $q->where('station', $station->value))
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+            ->when($category !== null, fn ($q) => $q->where('station', $category->station->value))
+            ->orderBy('name')
+            ->get();
+
+        if ($category !== null) {
+            $items = $items->filter(fn (InventoryItem $inv) => $inv->belongsToMenuCategory($category))->values();
+        }
+
+        $validIds = $items->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         $firstInv = $validIds[0] ?? null;
 
@@ -500,11 +510,17 @@ new class extends Component
         $this->flashBanner = ($next ? 'Archived' : 'Restored')." menu item \"{$item->name}\".";
     }
 
+    public function updatedInvStation(): void
+    {
+        $this->invCategoryTags = [];
+    }
+
     public function createInventoryItem(): void
     {
         $validated = $this->validate([
             'invName' => ['required', 'string', 'max:120', 'unique:inventory_items,name'],
             'invStation' => ['required', 'in:bar,kitchen'],
+            'invCategoryTags' => ['nullable', 'array'],
             'invUnit' => ['required', 'string', 'max:20'],
             'invStockQty' => ['required', 'numeric', 'min:0'],
             'invMinQty' => ['required', 'numeric', 'min:0'],
@@ -512,11 +528,17 @@ new class extends Component
             'invExpiresAt' => ['nullable', 'date'],
         ]);
 
-        $item = DB::transaction(function () use ($validated): InventoryItem {
+        $cleanTags = array_values(array_unique(array_filter(
+            array_map('strval', $validated['invCategoryTags'] ?? []),
+            fn (string $tag): bool => trim($tag) !== '',
+        )));
+
+        $item = DB::transaction(function () use ($validated, $cleanTags): InventoryItem {
             $qty = round((float) $validated['invStockQty'], 3);
             $item = InventoryItem::query()->create([
                 'name' => trim($validated['invName']),
                 'station' => Station::from($validated['invStation']),
+                'category_tags' => $cleanTags !== [] ? $cleanTags : null,
                 'unit' => trim($validated['invUnit']),
                 'stock_qty' => $qty,
                 'min_qty' => round((float) $validated['invMinQty'], 3),
@@ -698,6 +720,10 @@ new class extends Component
             ->when($selectedCategory !== null, fn ($q) => $q->where('station', $selectedCategory->station->value))
             ->orderBy('name')
             ->get();
+
+        if ($selectedCategory !== null) {
+            $recipeIngredients = $recipeIngredients->filter(fn (InventoryItem $inv) => $inv->belongsToMenuCategory($selectedCategory))->values();
+        }
 
         return [
             'tables' => $tables,
@@ -946,7 +972,7 @@ new class extends Component
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <x-input-label value="Station" />
-                            <select wire:model="invStation" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs">
+                            <select wire:model.live="invStation" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs">
                                 <option value="kitchen">Kitchen</option>
                                 <option value="bar">Bar</option>
                             </select>
@@ -963,6 +989,17 @@ new class extends Component
                                 <option value="bottle">bottle</option>
                                 <option value="pack">pack</option>
                             </select>
+                        </div>
+                    </div>
+                    <div>
+                        <x-input-label value="Ingredient Categories (Select one or more)" />
+                        <div class="mt-1.5 flex flex-wrap gap-2 rounded-lg border border-sage bg-white p-2.5">
+                            @foreach ($categories->filter(fn ($c) => $c->station->value === $invStation) as $catOpt)
+                                <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
+                                    <input type="checkbox" wire:model="invCategoryTags" value="{{ $catOpt->name }}" class="rounded border-sage text-forest focus:ring-pine">
+                                    <span>{{ $catOpt->name }}</span>
+                                </label>
+                            @endforeach
                         </div>
                     </div>
                     <div class="grid grid-cols-3 gap-2">

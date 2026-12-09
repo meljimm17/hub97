@@ -8,19 +8,34 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
-#[Fillable(['name', 'station', 'unit', 'stock_qty', 'min_qty', 'unit_cost', 'expires_at', 'is_archived'])]
+#[Fillable(['name', 'station', 'category_tags', 'unit', 'stock_qty', 'min_qty', 'unit_cost', 'expires_at', 'is_archived'])]
 class InventoryItem extends Model
 {
     protected function casts(): array
     {
         return [
             'station' => Station::class,
+            'category_tags' => 'array',
             'stock_qty' => 'decimal:3',
             'min_qty' => 'decimal:3',
             'unit_cost' => 'decimal:2',
             'expires_at' => 'date',
             'is_archived' => 'boolean',
         ];
+    }
+
+    public function belongsToMenuCategory(MenuCategory $category): bool
+    {
+        if ($this->station !== $category->station) {
+            return false;
+        }
+
+        $tags = $this->category_tags;
+        if (! is_array($tags) || $tags === []) {
+            return true;
+        }
+
+        return in_array($category->name, $tags, true);
     }
 
     public function menuIngredients(): HasMany

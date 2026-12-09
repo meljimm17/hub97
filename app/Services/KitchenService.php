@@ -260,6 +260,9 @@ class KitchenService
     /**
      * Register a new raw kitchen ingredient (e.g., Chicken Wings in pcs, Beef Chuck in kg, Fresh Egg in pcs).
      */
+    /**
+     * @param  list<string>  $categoryTags
+     */
     public function createRawIngredient(
         User $staff,
         string $name,
@@ -268,6 +271,7 @@ class KitchenService
         float $minQty,
         ?float $unitCost = null,
         ?DateTimeInterface $now = null,
+        array $categoryTags = [],
     ): InventoryItem {
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
         $cleanName = trim($name);
@@ -280,13 +284,16 @@ class KitchenService
             throw ValidationException::withMessages(['name' => "Raw ingredient \"{$cleanName}\" already exists."]);
         }
 
-        return DB::transaction(function () use ($staff, $cleanName, $unit, $initialQty, $minQty, $unitCost, $now): InventoryItem {
+        $cleanTags = array_values(array_unique(array_filter(array_map('trim', $categoryTags), fn (string $t): bool => $t !== '')));
+
+        return DB::transaction(function () use ($staff, $cleanName, $unit, $initialQty, $minQty, $unitCost, $now, $cleanTags): InventoryItem {
             $qty = max(0.0, round($initialQty, 3));
             $min = max(0.0, round($minQty, 3));
 
             $item = InventoryItem::query()->create([
                 'name' => $cleanName,
                 'station' => Station::Kitchen,
+                'category_tags' => $cleanTags !== [] ? $cleanTags : null,
                 'unit' => $unit,
                 'stock_qty' => $qty,
                 'min_qty' => $min,
