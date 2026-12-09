@@ -9,6 +9,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('owner'), 403);
+    }
+
     public ?int $rejectingId = null;
 
     public string $rejectReason = '';

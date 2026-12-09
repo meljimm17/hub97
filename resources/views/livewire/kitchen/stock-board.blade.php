@@ -9,6 +9,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('kitchen_chief', 'owner'), 403);
+    }
+
     public ?string $flashBanner = null;
 
     public function createRawIngredient(

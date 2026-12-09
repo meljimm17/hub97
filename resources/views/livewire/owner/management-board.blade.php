@@ -24,6 +24,11 @@ new class extends Component
 {
     use WithFileUploads;
 
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('owner'), 403);
+    }
+
     #[Url(as: 'tab')]
     public string $activeTab = 'menu';
 

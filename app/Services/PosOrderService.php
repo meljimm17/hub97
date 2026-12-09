@@ -40,6 +40,18 @@ class PosOrderService
             throw ValidationException::withMessages(['customer_name' => 'Enter a customer or counter label.']);
         }
 
+        $duplicateExists = Tab::query()
+            ->where('type', TabType::Counter->value)
+            ->where('status', TabStatus::Open->value)
+            ->whereRaw('LOWER(TRIM(customer_name)) = ?', [strtolower($name)])
+            ->exists();
+
+        if ($duplicateExists) {
+            throw ValidationException::withMessages([
+                'customer_name' => "An open Counter Tab for \"{$name}\" already exists on this shift.",
+            ]);
+        }
+
         return Tab::query()->create([
             'code' => Tab::generateCode($shiftDate),
             'type' => TabType::Counter,

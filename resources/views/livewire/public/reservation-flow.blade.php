@@ -6,10 +6,12 @@ use App\Models\Reservation;
 use App\Models\Setting;
 use App\Services\ReservationFlowService;
 use App\Services\TableMatrixService;
+use App\Support\InputRules;
 use App\Support\Shift;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Validate;
 use Livewire\Volt\Component;
 use Livewire\WithFileUploads;
@@ -18,10 +20,12 @@ new class extends Component
 {
     use WithFileUploads;
 
+    #[Locked]
     public int $step = 1;
 
     public string $selectedDate = '';
 
+    #[Locked]
     public ?int $reservationId = null;
 
     // Step 2 fields
@@ -128,8 +132,8 @@ new class extends Component
     {
         $validated = $this->validate([
             'customerName' => ['required', 'string', 'max:120'],
-            'customerMobile' => ['required', 'string', 'max:30'],
-            'customerEmail' => ['required', 'email', 'max:160'],
+            'customerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()],
+            'customerEmail' => ['required', 'email', 'max:160', InputRules::gmail()],
         ]);
 
         $reservation = Reservation::query()->findOrFail($this->reservationId);
@@ -739,14 +743,14 @@ new class extends Component
                 </div>
 
                 <div>
-                    <x-input-label for="cust_mobile" value="Mobile Number" />
-                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="text" class="mt-1 block w-full text-sm" placeholder="09XX XXX XXXX" required />
+                    <x-input-label for="cust_mobile" value="Mobile Number (PH)" />
+                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-sm" placeholder="0917 123 4567" required />
                     <x-input-error :messages="$errors->get('customerMobile')" class="mt-1" />
                 </div>
 
                 <div>
-                    <x-input-label for="cust_email" value="Email Address" />
-                    <x-text-input id="cust_email" wire:model="customerEmail" type="email" class="mt-1 block w-full text-sm" placeholder="juan@example.com" required />
+                    <x-input-label for="cust_email" value="Gmail Address" />
+                    <x-text-input id="cust_email" wire:model="customerEmail" type="email" inputmode="email" class="mt-1 block w-full text-sm" placeholder="juan.delacruz@gmail.com" required />
                     <x-input-error :messages="$errors->get('customerEmail')" class="mt-1" />
                 </div>
 

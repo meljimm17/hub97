@@ -7,6 +7,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('owner'), 403);
+    }
+
     public string $shiftDate = '';
 
     /** @var array<int, string|float|null> */

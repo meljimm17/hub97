@@ -28,6 +28,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('cashier', 'owner'), 403);
+    }
+
     public ?int $selectedCategoryId = null;
 
     public string $menuSearch = '';
@@ -132,6 +137,7 @@ new class extends Component
         $this->selectedTabId = $tab->id;
         $this->cart = [];
         $this->showCounterTabModal = false;
+        $this->dispatch('counter-tab-opened');
         $this->flashBanner = "Opened Counter Tab {$tab->code} ({$tab->customer_name}).";
     }
 
@@ -1529,12 +1535,21 @@ new class extends Component
     </div>
 
     <!-- MODAL 3: INSTANT COUNTER TAB -->
-    <div x-cloak x-show="counterModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
+    <div
+        x-cloak
+        x-show="counterModal"
+        x-data="{ submittingCounter: false }"
+        x-on:counter-tab-opened.window="counterModal = false; counterName = ''; submittingCounter = false"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4"
+    >
         <div @click.outside="counterModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
             <h3 class="text-base font-semibold text-forest">Open Standalone Counter Tab</h3>
             <p class="mt-1 text-xs text-charcoal/60">For walk-in diners, coffee orders, or bar guests without a billiard table.</p>
 
-            <form @submit.prevent="$wire.createCounterTabQuick(counterName)" class="mt-4 space-y-4">
+            <form
+                @submit.prevent="if (submittingCounter) return; submittingCounter = true; $wire.createCounterTabQuick(counterName).finally(() => { submittingCounter = false })"
+                class="mt-4 space-y-4"
+            >
                 <div>
                     <x-input-label value="Customer Name / Counter Label" />
                     <x-text-input x-model="counterName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Counter #1 — Maria" required />
@@ -1543,9 +1558,9 @@ new class extends Component
 
                 <div class="flex justify-end gap-2 pt-2">
                     <x-secondary-button @click="counterModal = false">Cancel</x-secondary-button>
-                    <x-primary-button wire:loading.attr="disabled" wire:target="createCounterTabQuick">
-                        <span wire:loading.remove wire:target="createCounterTabQuick">Open Tab</span>
-                        <span wire:loading wire:target="createCounterTabQuick">Opening…</span>
+                    <x-primary-button x-bind:disabled="submittingCounter" wire:loading.attr="disabled" wire:target="createCounterTabQuick">
+                        <span x-show="!submittingCounter" wire:loading.remove wire:target="createCounterTabQuick">Open Tab</span>
+                        <span x-cloak x-show="submittingCounter" wire:loading wire:target="createCounterTabQuick">Opening…</span>
                     </x-primary-button>
                 </div>
             </form>

@@ -2,6 +2,9 @@
 
 use App\Models\Reservation;
 use App\Services\ReservationFlowService;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Volt\Component;
 
 new class extends Component
@@ -12,6 +15,7 @@ new class extends Component
 
     public bool $searched = false;
 
+    #[Locked]
     public ?int $foundReservationId = null;
 
     public function mount(): void
@@ -24,6 +28,15 @@ new class extends Component
 
     public function search(ReservationFlowService $flowService): void
     {
+        $rateKey = 'my-reservations:'.request()->ip();
+        if (RateLimiter::tooManyAttempts($rateKey, 15)) {
+            $seconds = RateLimiter::availableIn($rateKey);
+            throw ValidationException::withMessages([
+                'code' => "Too many lookup attempts. Please wait {$seconds} seconds and try again.",
+            ]);
+        }
+        RateLimiter::hit($rateKey, 60);
+
         $this->validate([
             'code' => ['nullable', 'string', 'max:20', 'required_without:contact'],
             'contact' => ['nullable', 'string', 'max:160', 'required_without:code'],

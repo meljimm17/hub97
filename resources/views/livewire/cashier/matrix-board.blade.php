@@ -8,6 +8,7 @@ use App\Models\Reservation;
 use App\Models\WaitingListEntry;
 use App\Services\TableMatrixService;
 use App\Services\TableSessionService;
+use App\Support\InputRules;
 use App\Support\Shift;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
@@ -16,6 +17,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('cashier', 'owner'), 403);
+    }
+
     public string $selectedDate = '';
 
     /**
@@ -98,6 +104,16 @@ new class extends Component
             ]);
         }
 
+        $mobileCheck = validator(
+            ['resCustomerMobile' => $customerMobile],
+            ['resCustomerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()]],
+        );
+        if ($mobileCheck->fails()) {
+            throw ValidationException::withMessages([
+                'resCustomerMobile' => $mobileCheck->errors()->first('resCustomerMobile'),
+            ]);
+        }
+
         $reservation = $matrixService->createReservation(
             slots: $slots,
             customerName: $customerName,
@@ -137,7 +153,7 @@ new class extends Component
     {
         $validated = $this->validate([
             'resCustomerName' => ['required', 'string', 'max:120'],
-            'resCustomerMobile' => ['required', 'string', 'max:30'],
+            'resCustomerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()],
             'resNotes' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -182,15 +198,30 @@ new class extends Component
     {
         $validated = $this->validate([
             'waitCustomerName' => ['required', 'string', 'max:120'],
-            'waitCustomerMobile' => ['nullable', 'string', 'max:30'],
+            'waitCustomerMobile' => ['nullable', 'string', 'max:30', InputRules::phMobile()],
             'waitPartySize' => ['required', 'integer', 'min:1', 'max:20'],
             'waitPreferredType' => ['nullable', 'in:,standard,vip'],
             'waitNotes' => ['nullable', 'string', 'max:255'],
         ]);
 
+        $shiftDate = Shift::today()->toDateString();
+        $waitName = trim($validated['waitCustomerName']);
+
+        $duplicateWaiting = WaitingListEntry::query()
+            ->whereDate('shift_date', $shiftDate)
+            ->where('status', WaitingListStatus::Waiting->value)
+            ->whereRaw('LOWER(TRIM(customer_name)) = ?', [strtolower($waitName)])
+            ->exists();
+
+        if ($duplicateWaiting) {
+            throw ValidationException::withMessages([
+                'waitCustomerName' => "\"{$waitName}\" is already on the waiting list.",
+            ]);
+        }
+
         WaitingListEntry::query()->create([
-            'shift_date' => Shift::today()->toDateString(),
-            'customer_name' => trim($validated['waitCustomerName']),
+            'shift_date' => $shiftDate,
+            'customer_name' => $waitName,
             'customer_mobile' => $validated['waitCustomerMobile'] ? trim($validated['waitCustomerMobile']) : null,
             'party_size' => $validated['waitPartySize'],
             'preferred_type' => $validated['waitPreferredType'] !== '' ? $validated['waitPreferredType'] : null,
@@ -546,8 +577,9 @@ new class extends Component
                         </div>
 
                         <div>
-                            <x-input-label value="Mobile Number" />
-                            <x-text-input x-model="guestMobile" type="text" class="mt-1 block w-full text-xs" placeholder="09XX XXX XXXX" required />
+                            <x-input-label value="Mobile Number (PH)" />
+                            <x-text-input x-model="guestMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" required />
+                            <x-input-error :messages="$errors->get('resCustomerMobile')" class="mt-1" />
                         </div>
 
                         <div>
@@ -643,6 +675,7 @@ new class extends Component
                     <div class="grid grid-cols-3 gap-2">
                         <div class="col-span-2">
                             <x-text-input wire:model="waitCustomerName" type="text" placeholder="Guest name" class="block w-full text-xs" required />
+                            <x-input-error :messages="$errors->get('waitCustomerName')" class="mt-1" />
                         </div>
                         <div>
                             <x-text-input wire:model="waitPartySize" type="number" min="1" max="20" placeholder="Pax" class="block w-full text-xs tabular-nums" required />
@@ -650,7 +683,10 @@ new class extends Component
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
-                        <x-text-input wire:model="waitCustomerMobile" type="text" placeholder="Mobile (optional)" class="block w-full text-xs" />
+                        <div>
+                            <x-text-input wire:model="waitCustomerMobile" type="tel" inputmode="tel" placeholder="09XX (optional)" class="block w-full text-xs" />
+                            <x-input-error :messages="$errors->get('waitCustomerMobile')" class="mt-1" />
+                        </div>
                         <select wire:model="waitPreferredType" class="rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
                             <option value="">Any Table</option>
                             <option value="standard">Standard</option>

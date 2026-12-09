@@ -14,6 +14,11 @@ use Livewire\Volt\Component;
 
 new class extends Component
 {
+    public function boot(): void
+    {
+        abort_unless(auth()->user()?->hasRole('cashier', 'owner'), 403);
+    }
+
     public string $stationFilter = 'all';
 
     public bool $lowStockOnly = false;
