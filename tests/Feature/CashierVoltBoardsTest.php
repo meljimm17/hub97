@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Enums\OrderStatus;
 use App\Enums\ReservationStatus;
+use App\Enums\SessionStatus;
 use App\Enums\TabStatus;
 use App\Enums\WaitingListStatus;
 use App\Models\BilliardTable;
@@ -17,9 +18,11 @@ use App\Models\Tab;
 use App\Models\TableSession;
 use App\Models\User;
 use App\Models\WaitingListEntry;
+use App\Services\TableSessionService;
 use Database\Seeders\BilliardTableSeeder;
 use Database\Seeders\MenuAndInventorySeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Volt\Volt;
 use Tests\TestCase;
@@ -310,5 +313,40 @@ class CashierVoltBoardsTest extends TestCase
         $this->assertEqualsWithDelta($beansBefore - 18.0, (float) $beans->fresh()->stock_qty, 0.001);
         $this->assertEqualsWithDelta($milkBefore - 180.0, (float) $milk->fresh()->stock_qty, 0.001);
         $this->assertEqualsWithDelta(735.0, (float) $syrup->fresh()->stock_qty, 0.001);
+    }
+
+    public function test_fixed_walk_in_auto_completes_and_switches_to_open_time_with_prorated_consumed_fee(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $table2 = BilliardTable::query()->where('name', 'Table 2')->firstOrFail();
+        $sessionService = app(TableSessionService::class);
+
+        // 1) Start fixed 1-hour walk-in at 8:00 PM on Table 1 (₱150/hr)
+        $tStart = Carbon::today(config('app.timezone'))->setTime(20, 0);
+        $session = $sessionService->startSession($table1, $cashier, 'Walk-In 8PM', now: $tStart);
+
+        $this->assertFalse($session->is_open_time);
+        $this->assertSame('21:00', $session->scheduled_end_at?->format('H:i'));
+
+        // At 8:20 PM, customer switches to Open Time -> live timer starts from 8:00 PM (20 mins = ₱50.00)
+        $tSwitch = $tStart->copy()->addMinutes(20);
+        $opened = $sessionService->switchToOpenTime($session);
+        $this->assertTrue($opened->is_open_time);
+        $this->assertNull($opened->scheduled_end_at);
+
+        $stopped = $sessionService->stopSession($opened, $cashier, now: $tSwitch);
+        $this->assertSame(20, $stopped->segments->first()->minutes);
+        $this->assertSame('50.00', $stopped->segments->first()->amount);
+
+        // 2) Fixed walk-in at 6:12 PM on Table 2 auto-frees table at 7:12 PM
+        $tFixed = Carbon::today(config('app.timezone'))->setTime(18, 12);
+        $fixedSession = $sessionService->startSession($table2, $cashier, 'Walk-In 612', now: $tFixed);
+        $this->assertSame(0, $sessionService->autoCompleteExpiredFixedSessions($tFixed->copy()->addMinutes(59)));
+        $this->assertSame(1, $sessionService->autoCompleteExpiredFixedSessions($tFixed->copy()->addHour()));
+        $this->assertSame(SessionStatus::Stopped, $fixedSession->fresh()->status);
+        $this->assertNull($fixedSession->fresh()->activeSegment);
     }
 }

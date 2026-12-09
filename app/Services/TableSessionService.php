@@ -38,11 +38,13 @@ class TableSessionService
         ?Reservation $reservation = null,
         ?string $notes = null,
         ?DateTimeInterface $now = null,
+        int $fixedHours = 1,
+        bool $isOpenTime = false,
     ): TableSession {
         $this->matrixService->releaseExpiredHoldsThrottled($now);
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
 
-        return DB::transaction(function () use ($table, $staff, $customerName, $reservation, $notes, $now): TableSession {
+        return DB::transaction(function () use ($table, $staff, $customerName, $reservation, $notes, $now, $fixedHours, $isOpenTime): TableSession {
             /** @var BilliardTable $lockedTable */
             $lockedTable = BilliardTable::query()->lockForUpdate()->findOrFail($table->id);
 
@@ -78,7 +80,9 @@ class TableSessionService
                 'customer_name' => $guestName,
                 'shift_date' => $shiftDate,
                 'status' => SessionStatus::Active,
+                'is_open_time' => $isOpenTime,
                 'started_at' => $now,
+                'scheduled_end_at' => $isOpenTime ? null : $now->addHours(max(1, $fixedHours)),
                 'opened_by' => $staff->id,
                 'notes' => $notes,
             ]);
@@ -216,6 +220,83 @@ class TableSessionService
 
             return $lockedSession->fresh(['segments.table', 'tab', 'reservation']);
         });
+    }
+
+    /**
+     * Switch a fixed-time session to Open Time so the live timer & prorated fee display from started_at.
+     */
+    public function switchToOpenTime(TableSession $session): TableSession
+    {
+        return DB::transaction(function () use ($session): TableSession {
+            /** @var TableSession $locked */
+            $locked = TableSession::query()->lockForUpdate()->findOrFail($session->id);
+
+            if ($locked->status !== SessionStatus::Active) {
+                throw ValidationException::withMessages(['session' => 'Only active sessions can switch to Open Time.']);
+            }
+
+            $locked->update([
+                'is_open_time' => true,
+                'scheduled_end_at' => null,
+            ]);
+
+            return $locked->fresh(['segments.table', 'tab', 'reservation']);
+        });
+    }
+
+    /**
+     * Automatically end fixed-time walk-in sessions once scheduled_end_at is reached so the table becomes available.
+     */
+    public function autoCompleteExpiredFixedSessions(?DateTimeInterface $now = null): int
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        $expired = TableSession::query()
+            ->where('status', SessionStatus::Active->value)
+            ->where('is_open_time', false)
+            ->whereNotNull('scheduled_end_at')
+            ->where('scheduled_end_at', '<=', $now)
+            ->get();
+
+        if ($expired->isEmpty()) {
+            return 0;
+        }
+
+        $count = 0;
+
+        foreach ($expired as $session) {
+            DB::transaction(function () use ($session, &$count): void {
+                /** @var TableSession $locked */
+                $locked = TableSession::query()->lockForUpdate()->findOrFail($session->id);
+
+                if ($locked->status !== SessionStatus::Active || $locked->is_open_time || $locked->scheduled_end_at === null) {
+                    return;
+                }
+
+                $endAt = CarbonImmutable::instance($locked->scheduled_end_at)->setTimezone(config('app.timezone'));
+                $openSegments = $locked->segments()->whereNull('ended_at')->lockForUpdate()->get();
+
+                foreach ($openSegments as $segment) {
+                    $minutes = SessionSegment::calculateMinutes($segment->started_at, $endAt);
+                    $amount = SessionSegment::calculateAmount($minutes, $segment->hourly_rate);
+
+                    $segment->update([
+                        'ended_at' => $endAt,
+                        'minutes' => $minutes,
+                        'amount' => $amount,
+                    ]);
+                }
+
+                $locked->update([
+                    'status' => SessionStatus::Stopped,
+                    'ended_at' => $endAt,
+                ]);
+
+                $count++;
+            });
+        }
+
+        return $count;
     }
 
     /**

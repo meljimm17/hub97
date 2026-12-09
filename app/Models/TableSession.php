@@ -16,8 +16,10 @@ use Illuminate\Support\Carbon;
     'customer_name',
     'shift_date',
     'status',
+    'is_open_time',
     'started_at',
     'ended_at',
+    'scheduled_end_at',
     'opened_by',
     'closed_by',
     'notes',
@@ -29,8 +31,10 @@ class TableSession extends Model
         return [
             'shift_date' => 'date',
             'status' => SessionStatus::class,
+            'is_open_time' => 'boolean',
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
+            'scheduled_end_at' => 'datetime',
         ];
     }
 

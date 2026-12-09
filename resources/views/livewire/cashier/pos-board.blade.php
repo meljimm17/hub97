@@ -98,20 +98,37 @@ new class extends Component
     }
 
     // Instant Alpine submit entrypoints (single round-trip per DB mutation)
-    public function startWalkInQuick(int $tableId, string $customerName, string $notes, TableSessionService $sessionService): void
-    {
+    public function startWalkInQuick(
+        int $tableId,
+        string $customerName,
+        string $notes,
+        TableSessionService $sessionService,
+        int $fixedHours = 1,
+        bool $isOpenTime = false,
+    ): void {
         $table = BilliardTable::query()->findOrFail($tableId);
         $session = $sessionService->startSession(
             table: $table,
             staff: auth()->user(),
             customerName: $customerName,
             notes: trim($notes) !== '' ? trim($notes) : null,
+            fixedHours: $fixedHours,
+            isOpenTime: $isOpenTime,
         );
 
         $this->selectedTabId = $session->tab?->id;
         $this->cart = [];
         $this->walkInTableId = null;
-        $this->flashBanner = "Started live timer on {$table->name} ({$session->customer_name}).";
+        $this->flashBanner = $isOpenTime
+            ? "Started Open Time timer on {$table->name} ({$session->customer_name})."
+            : "Started {$fixedHours}hr walk-in on {$table->name} (ends {$session->scheduled_end_at?->format('g:i A')}).";
+    }
+
+    public function switchToOpenTime(int $sessionId, TableSessionService $sessionService): void
+    {
+        $session = TableSession::query()->findOrFail($sessionId);
+        $updated = $sessionService->switchToOpenTime($session);
+        $this->flashBanner = "Switched {$updated->customer_name} to Open Time — live timer now active from {$updated->started_at->format('g:i A')}.";
     }
 
     public function confirmTransferQuick(int $sessionId, int $destinationTableId, TableSessionService $sessionService): void
@@ -464,9 +481,10 @@ new class extends Component
     /**
      * @return array<string, mixed>
      */
-    public function with(TableMatrixService $matrixService, BillingService $billingService): array
+    public function with(TableMatrixService $matrixService, BillingService $billingService, TableSessionService $sessionService): array
     {
         $matrixService->releaseExpiredHoldsThrottled();
+        $sessionService->autoCompleteExpiredFixedSessions();
         $shiftDate = Shift::today();
         $currentSlotHour = $matrixService->currentSlotHour();
 
@@ -622,6 +640,7 @@ new class extends Component
         walkInTableName: '',
         walkInGuest: '',
         walkInNote: '',
+        walkInDuration: '1',
 
         transferModal: false,
         transferSessionId: null,
@@ -709,6 +728,7 @@ new class extends Component
             this.walkInTableName = tableName;
             this.walkInGuest = `${tableName} Guest`;
             this.walkInNote = '';
+            this.walkInDuration = '1';
             this.walkInModal = true;
         },
         openTransfer(sessionId, defaultDestId = null) {
@@ -907,8 +927,8 @@ new class extends Component
                 ])>
                     <div>
                         <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <div class="flex items-center gap-1.5">
+                            <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-1.5">
                                     <span class="text-sm font-semibold text-charcoal">{{ $table->name }}</span>
                                     <span @class([
                                         'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
@@ -920,16 +940,16 @@ new class extends Component
                             </div>
 
                             @if ($activeSession)
-                                <span class="inline-flex items-center gap-1 rounded-full bg-forest px-2 py-0.5 text-[11px] font-medium text-white">
+                                <span class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-forest px-2 py-0.5 text-[11px] font-medium text-white">
                                     <span class="h-1.5 w-1.5 rounded-full bg-lime"></span>
                                     Playing
                                 </span>
                             @elseif ($slotRes)
-                                <span class="inline-flex items-center gap-1 rounded-full border border-sage bg-surface px-2 py-0.5 text-[11px] font-medium text-forest">
+                                <span class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sage bg-surface px-2 py-0.5 text-[11px] font-medium text-forest">
                                     Reserved
                                 </span>
                             @else
-                                <span class="inline-flex items-center gap-1 rounded-full border border-sage bg-canvas px-2 py-0.5 text-[11px] font-medium text-charcoal/65">
+                                <span class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-sage bg-canvas px-2 py-0.5 text-[11px] font-medium text-charcoal/65">
                                     <span class="h-1.5 w-1.5 rounded-full bg-lime"></span>
                                     Vacant
                                 </span>
@@ -943,18 +963,38 @@ new class extends Component
                                     <div class="text-[11px] font-medium text-pine">{{ $activeSession->reservation->code }}</div>
                                 @endif
 
-                                <div
-                                    class="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-forest"
-                                    x-text="formatDuration({{ $activeSeg->started_at->timestamp }})"
-                                >00:00:00</div>
+                                @if ($activeSession->is_open_time)
+                                    <div
+                                        class="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-forest"
+                                        x-text="formatDuration({{ $activeSeg->started_at->timestamp }})"
+                                    >00:00:00</div>
 
-                                <div class="mt-1 flex items-baseline justify-between text-xs">
-                                    <span class="text-charcoal/60">Table fee</span>
-                                    <span
-                                        class="font-semibold tabular-nums text-charcoal"
-                                        x-text="formatLiveAmount({{ $activeSeg->started_at->timestamp }}, {{ (float) $activeSeg->hourly_rate }}, {{ round($closedSegsTotal, 2) }})"
-                                    >₱0.00</span>
-                                </div>
+                                    <div class="mt-1 flex items-baseline justify-between text-xs">
+                                        <span class="text-charcoal/60">Table fee</span>
+                                        <span
+                                            class="font-semibold tabular-nums text-charcoal"
+                                            x-text="formatLiveAmount({{ $activeSeg->started_at->timestamp }}, {{ (float) $activeSeg->hourly_rate }}, {{ round($closedSegsTotal, 2) }})"
+                                        >₱0.00</span>
+                                    </div>
+                                @else
+                                    @php
+                                        $fixedMinutes = $activeSession->scheduled_end_at
+                                            ? max(60, (int) ceil($activeSeg->started_at->diffInSeconds($activeSession->scheduled_end_at) / 60))
+                                            : 60;
+                                        $fixedFee = round($closedSegsTotal + ($fixedMinutes * ((float) $activeSeg->hourly_rate / 60)), 2);
+                                    @endphp
+                                    <div class="mt-1.5 text-sm font-semibold tabular-nums text-forest">
+                                        {{ $activeSeg->started_at->format('g:i A') }} – {{ $activeSession->scheduled_end_at?->format('g:i A') ?? $activeSeg->started_at->addHour()->format('g:i A') }}
+                                    </div>
+                                    <div class="mt-0.5 text-[11px] text-charcoal/60">
+                                        Auto-available at {{ ($activeSession->scheduled_end_at ?? $activeSeg->started_at->addHour())->format('g:i A') }}
+                                    </div>
+
+                                    <div class="mt-1.5 flex items-baseline justify-between text-xs">
+                                        <span class="text-charcoal/60">Fixed fee</span>
+                                        <span class="font-semibold tabular-nums text-charcoal">₱{{ number_format($fixedFee, 2) }}</span>
+                                    </div>
+                                @endif
 
                                 @if ($fnbSub > 0)
                                     <div class="mt-0.5 flex items-baseline justify-between text-xs">
@@ -1019,7 +1059,17 @@ new class extends Component
                                     <span wire:loading wire:target="stopTimer({{ $activeSession->id }})">Stopping…</span>
                                 </button>
 
-                                @if ($activeSession->tab)
+                                @if (! $activeSession->is_open_time)
+                                    <button
+                                        type="button"
+                                        wire:click="switchToOpenTime({{ $activeSession->id }})"
+                                        wire:loading.attr="disabled"
+                                        class="touch-manipulation rounded-lg bg-forest px-2.5 py-2 text-xs font-medium text-white transition hover:bg-pine disabled:opacity-50"
+                                    >
+                                        <span wire:loading.remove wire:target="switchToOpenTime({{ $activeSession->id }})">Open Time</span>
+                                        <span wire:loading wire:target="switchToOpenTime({{ $activeSession->id }})">Switching…</span>
+                                    </button>
+                                @elseif ($activeSession->tab)
                                     @if ($selectedTab?->id === $activeSession->tab->id && $billingPreview)
                                         <button
                                             type="button"
@@ -1545,10 +1595,20 @@ new class extends Component
             <h3 class="text-base font-semibold text-forest">Start Walk-In — <span x-text="walkInTableName"></span></h3>
             <p class="mt-1 text-xs text-charcoal/60">Opens a live prorated timer and a linked Table Tab for F&B orders.</p>
 
-            <form @submit.prevent="$wire.startWalkInQuick(walkInTableId, walkInGuest, walkInNote).then(() => { walkInModal = false })" class="mt-4 space-y-4">
+            <form @submit.prevent="$wire.startWalkInQuick(walkInTableId, walkInGuest, walkInNote, walkInDuration === 'open' ? 1 : Number(walkInDuration), walkInDuration === 'open').then(() => { walkInModal = false })" class="mt-4 space-y-4">
                 <div>
                     <x-input-label value="Customer / Group Name" />
                     <x-text-input x-model="walkInGuest" type="text" class="mt-1 block w-full text-sm" required />
+                </div>
+
+                <div>
+                    <x-input-label value="Play Mode / Duration" />
+                    <select x-model="walkInDuration" class="mt-1 block w-full rounded-lg border-sage bg-white text-sm text-charcoal focus:border-pine focus:ring-pine">
+                        <option value="1">1 Hour Fixed (Auto-available after 1 hr)</option>
+                        <option value="2">2 Hours Fixed</option>
+                        <option value="3">3 Hours Fixed</option>
+                        <option value="open">Open Time (Live Timer)</option>
+                    </select>
                 </div>
 
                 <div>
@@ -1559,7 +1619,7 @@ new class extends Component
                 <div class="flex justify-end gap-2 pt-2">
                     <x-secondary-button @click="walkInModal = false">Cancel</x-secondary-button>
                     <x-primary-button wire:loading.attr="disabled" wire:target="startWalkInQuick">
-                        <span wire:loading.remove wire:target="startWalkInQuick">Start Timer</span>
+                        <span wire:loading.remove wire:target="startWalkInQuick">Start Walk-In</span>
                         <span wire:loading wire:target="startWalkInQuick">Starting…</span>
                     </x-primary-button>
                 </div>
