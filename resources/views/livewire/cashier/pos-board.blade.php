@@ -1938,6 +1938,8 @@ new class extends Component
                         @endforelse
                     </div>
                     <x-input-error :messages="$errors->get('destination_table_id')" class="mt-2" />
+                    <x-input-error :messages="$errors->get('table')" class="mt-1" />
+                    <x-input-error :messages="$errors->get('session')" class="mt-1" />
                 </div>
 
                 <div class="flex justify-end gap-2 pt-2">

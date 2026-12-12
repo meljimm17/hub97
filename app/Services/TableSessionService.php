@@ -156,8 +156,6 @@ class TableSessionService
                 ]);
             }
 
-            $this->assertNoConflictingReservation($lockedDestination, $lockedSession->reservation, $now);
-
             // Close Segment N (zero erasures — snapshotted rate prorated per minute)
             $minutes = SessionSegment::calculateMinutes($currentSegment->started_at, $now);
             $amount = SessionSegment::calculateAmount($minutes, $currentSegment->hourly_rate);

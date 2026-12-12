@@ -190,4 +190,38 @@ class PhaseBPaymentsAndRatesTest extends TestCase
 
         $response->assertRedirect(route('cashier.pos', ['tab' => $addOnTab->id]));
     }
+
+    public function test_active_session_can_transfer_to_any_vacant_table_at_any_time(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $table2 = BilliardTable::query()->where('name', 'Table 2')->firstOrFail();
+        $sessionService = app(TableSessionService::class);
+
+        $tStart = CarbonImmutable::today(config('app.timezone'))->setTime(19, 0);
+        $session = $sessionService->startSession($table1, $cashier, 'Transfer Guest', now: $tStart);
+
+        // Even with a reservation slot on destination table at the same hour, transfer succeeds as long as table is vacant
+        $reservation = Reservation::query()->create([
+            'code' => 'H97-TRNSFR',
+            'customer_name' => 'Future Guest',
+            'customer_mobile' => '09170000001',
+            'customer_email' => 'future@gmail.com',
+            'shift_date' => $tStart->toDateString(),
+            'status' => ReservationStatus::Confirmed,
+            'total_amount' => 200,
+            'prepaid_amount' => 200,
+        ]);
+        $reservation->slots()->create([
+            'billiard_table_id' => $table2->id,
+            'shift_date' => $tStart->toDateString(),
+            'slot_hour' => 19,
+            'rate' => 200,
+        ]);
+
+        $transferred = $sessionService->transferTable($session, $table2, $cashier, now: $tStart->addMinutes(10));
+        $this->assertSame($table2->id, $transferred->activeSegment?->billiard_table_id);
+    }
 }
