@@ -107,7 +107,15 @@ new class extends Component
 
     public string $invFilter = 'all';
 
-    public string $menuFilter = 'all';
+    public string $menuPrimaryTab = 'all';
+
+    public ?int $selectedCategoryId = null;
+
+    public function setMenuPrimaryTab(string $tab): void
+    {
+        $this->menuPrimaryTab = $tab;
+        $this->selectedCategoryId = null;
+    }
 
     /** @var list<string> */
     public array $invCategoryTags = [];
@@ -767,24 +775,30 @@ new class extends Component
             'bar' => $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Bar)->count(),
             'bucket' => $menuItems->filter(fn (MenuItem $m) => (bool) $m->is_bucket_eligible)->count(),
         ];
-        foreach ($categories as $cat) {
-            $menuCounts['cat_'.$cat->id] = $menuItems->where('menu_category_id', $cat->id)->count();
+
+        $visibleMenuCategories = match ($this->menuPrimaryTab) {
+            'kitchen' => $categories->filter(fn (MenuCategory $c) => $c->station === Station::Kitchen)->values(),
+            'bar' => $categories->filter(fn (MenuCategory $c) => $c->station === Station::Bar)->values(),
+            'bucket' => collect(),
+            default => $categories,
+        };
+
+        if ($this->menuPrimaryTab === 'kitchen') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Kitchen)->values();
+        } elseif ($this->menuPrimaryTab === 'bar') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Bar)->values();
+        } elseif ($this->menuPrimaryTab === 'bucket') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => (bool) $m->is_bucket_eligible)->values();
         }
 
-        if ($this->menuFilter === 'kitchen') {
-            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Kitchen)->values();
-        } elseif ($this->menuFilter === 'bar') {
-            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Bar)->values();
-        } elseif ($this->menuFilter === 'bucket') {
-            $menuItems = $menuItems->filter(fn (MenuItem $m) => (bool) $m->is_bucket_eligible)->values();
-        } elseif (str_starts_with($this->menuFilter, 'cat_')) {
-            $catId = (int) substr($this->menuFilter, 4);
-            $menuItems = $menuItems->where('menu_category_id', $catId)->values();
+        if ($this->menuPrimaryTab !== 'bucket' && $this->selectedCategoryId !== null && $this->selectedCategoryId > 0) {
+            $menuItems = $menuItems->where('menu_category_id', $this->selectedCategoryId)->values();
         }
 
         return [
             'tables' => $tables,
             'categories' => $categories,
+            'visibleMenuCategories' => $visibleMenuCategories,
             'isAlcoholicMenuCategory' => $isAlcoholicMenuCategory,
             'menuItems' => $menuItems,
             'menuCounts' => $menuCounts,
@@ -978,86 +992,69 @@ new class extends Component
                 </form>
             </div>
 
-            <div class="space-y-3 lg:col-span-7">
-                <div class="flex flex-wrap gap-1.5">
+            <div class="min-w-0 space-y-3 lg:col-span-7">
+                <!-- ROW 1: 4 Fixed Primary Tabs -->
+                <div class="flex flex-wrap items-center gap-2">
                     @foreach ([
-                        'all' => ['label' => 'All Items', 'icon' => 'all'],
-                        'kitchen' => ['label' => 'Kitchen', 'icon' => 'food'],
-                        'bar' => ['label' => 'Bar & Café', 'icon' => 'drink'],
-                        'bucket' => ['label' => 'Bucket Eligible', 'icon' => 'bucket'],
-                    ] as $mKey => $mMeta)
+                        'all' => 'All Items',
+                        'kitchen' => 'Kitchen',
+                        'bar' => 'Bar & Café',
+                        'bucket' => 'Bucket Eligible',
+                    ] as $mKey => $mLabel)
                         <button
                             type="button"
-                            wire:click="$set('menuFilter', '{{ $mKey }}')"
-                            @class([
-                                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
-                                'bg-forest text-white shadow-sm' => $menuFilter === $mKey,
-                                'border border-sage bg-white text-charcoal/80 hover:border-pine' => $menuFilter !== $mKey,
-                            ])
+                            wire:key="mgmt-primary-{{ $mKey }}"
+                            wire:click="setMenuPrimaryTab('{{ $mKey }}')"
+                            style="{{ $menuPrimaryTab === $mKey ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;' }}"
+                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition"
                         >
-                            @if ($mMeta['icon'] === 'all')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
-                            @elseif ($mMeta['icon'] === 'drink')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
-                            @elseif ($mMeta['icon'] === 'bucket')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 9h14l-1.5 10a1 1 0 01-1 .85H7.5a1 1 0 01-1-.85L5 9zm2 0a5 5 0 0110 0" /></svg>
-                            @else
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
-                            @endif
-                            <span>{{ $mMeta['label'] }} ({{ $menuCounts[$mKey] ?? 0 }})</span>
+                            <x-menu-category-icon :type="$mKey" />
+                            <span>{{ $mLabel }} ({{ $menuCounts[$mKey] ?? 0 }})</span>
                         </button>
                     @endforeach
-                    @foreach ($categories as $cat)
-                        @php
-                            $cKey = 'cat_'.$cat->id;
-                            $cCount = $menuCounts[$cKey] ?? 0;
-                            $cLower = strtolower($cat->name);
-                            $cIcon = match (true) {
-                                str_contains($cLower, 'coffee') => 'coffee',
-                                str_contains($cLower, 'one shot') => 'shot',
-                                str_contains($cLower, 'whisky') || str_contains($cLower, 'scotch') || str_contains($cLower, 'bourbon') => 'bottle',
-                                str_contains($cLower, 'alcohol') || str_contains($cLower, 'bar') => 'drink',
-                                str_contains($cLower, 'vegetable') => 'veg',
-                                str_contains($cLower, 'soup') => 'soup',
-                                str_contains($cLower, 'fish') => 'fish',
-                                str_contains($cLower, 'value') || str_contains($cLower, 'pulutan') => 'meal',
-                                default => 'food',
-                            };
-                        @endphp
-                        @if ($cCount > 0)
+                </div>
+
+                <!-- ROW 2: Context-Aware Subcategory Filter -->
+                @if ($menuPrimaryTab !== 'bucket')
+                    <!-- Mobile (< 768px) Compact Subcategory Dropdown -->
+                    <div class="md:hidden">
+                        <select
+                            wire:model.live="selectedCategoryId"
+                            class="block w-full rounded-lg border-sage bg-white px-3 py-1.5 text-xs font-medium text-charcoal focus:border-pine focus:ring-pine"
+                        >
+                            <option value="">All Categories</option>
+                            @foreach ($visibleMenuCategories as $cat)
+                                <option value="{{ $cat->id }}">{{ $cat->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <!-- Desktop & Tablet (>= 768px) Single-Line Horizontal-Scroll Strip -->
+                    <div class="hidden flex-nowrap items-center gap-2 overflow-x-auto pb-1 whitespace-nowrap md:flex">
+                        <button
+                            type="button"
+                            wire:key="mgmt-subcat-all"
+                            wire:click="$set('selectedCategoryId', null)"
+                            style="{{ $selectedCategoryId === null ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;' }}"
+                            class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+                        >
+                            <x-menu-category-icon type="all" />
+                            <span>All</span>
+                        </button>
+                        @foreach ($visibleMenuCategories as $cat)
                             <button
                                 type="button"
-                                wire:click="$set('menuFilter', '{{ $cKey }}')"
-                                @class([
-                                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
-                                    'bg-forest text-white shadow-sm' => $menuFilter === $cKey,
-                                    'border border-sage bg-white text-charcoal/80 hover:border-pine' => $menuFilter !== $cKey,
-                                ])
+                                wire:key="mgmt-subcat-{{ $cat->id }}"
+                                wire:click="$set('selectedCategoryId', {{ $cat->id }})"
+                                style="{{ (int) $selectedCategoryId === $cat->id ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;' }}"
+                                class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
                             >
-                                @if ($cIcon === 'coffee')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 10h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5v-5zm12 1h2a2 2 0 010 4h-2" /></svg>
-                                @elseif ($cIcon === 'shot')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 5h10l-1.5 14h-7L7 5zm1.5 5h7" /></svg>
-                                @elseif ($cIcon === 'bottle')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 3h4v3l2 3v11a1 1 0 01-1 1H9a1 1 0 01-1-1V9l2-3V3z" /></svg>
-                                @elseif ($cIcon === 'drink')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
-                                @elseif ($cIcon === 'veg')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 19c7 0 13-6 14-14-8 1-14 7-14 14zm0 0l7-7" /></svg>
-                                @elseif ($cIcon === 'soup')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12h16a8 8 0 01-16 0z" /></svg>
-                                @elseif ($cIcon === 'fish')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12c3.5-4 8.5-5 13-2l5-3v10l-5-3c-4.5 3-9.5 2-13-2z" /></svg>
-                                @elseif ($cIcon === 'meal')
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16v10a2 2 0 01-2 2H6a2 2 0 01-2-2V7zm8 0v12M4 13h8" /></svg>
-                                @else
-                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
-                                @endif
-                                <span>{{ $cat->name }} ({{ $cCount }})</span>
+                                <x-menu-category-icon :name="$cat->name" />
+                                <span>{{ $cat->name }}</span>
                             </button>
-                        @endif
-                    @endforeach
-                </div>
+                        @endforeach
+                    </div>
+                @endif
 
                 <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
                 <div class="overflow-x-auto">

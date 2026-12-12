@@ -724,6 +724,7 @@ new class extends Component
     x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''; isSplit = false; splitLegs = [{ method: 'cash', amount: '', reference: '', payer: '' }, { method: 'gcash', amount: '', reference: '', payer: '' }]"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
+        primaryTab: 'all',
         activeCat: null,
         bucketPriceFilter: null,
         tempFilter: 'all',
@@ -807,11 +808,13 @@ new class extends Component
         matchesFilter(itemId) {
             const item = this.catalog[itemId];
             if (!item) return true;
-            if (this.activeCat === 'bucket') {
+            if (this.primaryTab === 'kitchen' && item.station !== 'kitchen') return false;
+            if (this.primaryTab === 'bar' && item.station !== 'bar') return false;
+            if (this.primaryTab === 'bucket') {
                 if (!item.bucketEligible) return false;
                 const bp = this.activeBucketPrice();
                 if (bp !== null && Number(item.price) !== bp) return false;
-            } else if (this.activeCat !== null && item.catId !== this.activeCat) {
+            } else if (this.activeCat !== null && Number(item.catId) !== Number(this.activeCat)) {
                 return false;
             }
             if (this.tempFilter !== 'all' && item.temp !== this.tempFilter) return false;
@@ -1466,96 +1469,96 @@ new class extends Component
                         <p class="text-xs text-charcoal/60">Auto Sold-Out from kitchen stock · Live bottle/can counts on bar drinks</p>
                     </div>
 
-                    <div class="w-full sm:w-60">
+                    <div class="flex w-full items-center gap-2 sm:w-auto">
                         <input
                             type="search"
                             x-model="searchQuery"
                             placeholder="Search menu..."
-                            class="w-full rounded-lg border-sage bg-white px-3 py-1.5 text-sm text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
+                            class="w-full rounded-lg border-sage bg-white px-3 py-1.5 text-sm text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine sm:w-52"
                         >
+                        <!-- Mobile (< 768px) Compact Subcategory Dropdown -->
+                        <select
+                            x-show="primaryTab !== 'bucket'"
+                            x-model="activeCat"
+                            class="w-40 shrink-0 rounded-lg border-sage bg-white px-2.5 py-1.5 text-xs font-medium text-charcoal focus:border-pine focus:ring-pine md:hidden"
+                        >
+                            <option value="">All Categories</option>
+                            @foreach ($categories as $category)
+                                <option
+                                    value="{{ $category->id }}"
+                                    x-show="primaryTab === 'all' || primaryTab === '{{ $category->station->value }}'"
+                                >
+                                    {{ $category->name }}
+                                </option>
+                            @endforeach
+                        </select>
                     </div>
                 </div>
 
-                <!-- Instant 0ms Category Filter Pills -->
-                <div wire:ignore class="mt-3.5 flex flex-wrap gap-1.5">
+                @php
+                    $posCounts = [
+                        'all' => $menuItems->count(),
+                        'kitchen' => $menuItems->filter(fn ($m) => $m->category?->station === Station::Kitchen)->count(),
+                        'bar' => $menuItems->filter(fn ($m) => $m->category?->station === Station::Bar)->count(),
+                        'bucket' => $menuItems->filter(fn ($m) => (bool) $m->is_bucket_eligible)->count(),
+                    ];
+                @endphp
+
+                <!-- ROW 1: 4 Fixed Primary Tabs -->
+                <div wire:ignore class="mt-3.5 flex flex-wrap gap-2">
+                    @foreach ([
+                        'all' => 'All Items',
+                        'kitchen' => 'Kitchen',
+                        'bar' => 'Bar & Café',
+                        'bucket' => 'Bucket Eligible',
+                    ] as $pKey => $pLabel)
+                        <button
+                            type="button"
+                            wire:key="pos-primary-{{ $pKey }}"
+                            @click="primaryTab = '{{ $pKey }}'; activeCat = null; bucketPriceFilter = null"
+                            :style="primaryTab === '{{ $pKey }}' ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
+                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition"
+                        >
+                            <x-menu-category-icon :type="$pKey" />
+                            <span>{{ $pLabel }} ({{ $posCounts[$pKey] }})</span>
+                        </button>
+                    @endforeach
+                </div>
+
+                <!-- ROW 2: Desktop & Tablet (>= 768px) Single-Line Horizontal-Scroll Subcategory Strip -->
+                <div
+                    wire:ignore
+                    x-cloak
+                    x-show="primaryTab !== 'bucket'"
+                    class="mt-2.5 hidden flex-nowrap items-center gap-2 overflow-x-auto pb-1 whitespace-nowrap md:flex"
+                >
                     <button
                         type="button"
-                        wire:key="pos-cat-all"
+                        wire:key="pos-subcat-all"
                         @click="activeCat = null"
-                        :style="activeCat === null ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
-                        :class="activeCat === null ? 'shadow-sm' : 'border border-sage hover:border-pine'"
-                        class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                        :style="(activeCat === null || activeCat === '') ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
+                        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
                     >
-                        <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                        </svg>
-                        <span>All Items</span>
+                        <x-menu-category-icon type="all" />
+                        <span>All</span>
                     </button>
                     @foreach ($categories as $category)
-                        @php
-                            $catKey = strtolower($category->name);
-                            $iconKey = match (true) {
-                                str_contains($catKey, 'chicken') => 'chicken',
-                                str_contains($catKey, 'fish') => 'fish',
-                                str_contains($catKey, 'pork') || str_contains($catKey, 'beef') => 'meat',
-                                str_contains($catKey, 'soup') => 'soup',
-                                str_contains($catKey, 'vegetable') => 'veg',
-                                str_contains($catKey, 'value') => 'meal',
-                                str_contains($catKey, 'pulutan') => 'snack',
-                                str_contains($catKey, 'coffee') => 'coffee',
-                                str_contains($catKey, 'one shot') => 'shot',
-                                str_contains($catKey, 'whisky') || str_contains($catKey, 'scotch') || str_contains($catKey, 'bourbon') => 'bottle',
-                                str_contains($catKey, 'alcohol') || str_contains($catKey, 'bar') => 'drink',
-                                default => 'food',
-                            };
-                        @endphp
                         <button
                             type="button"
                             wire:key="pos-cat-{{ $category->id }}"
+                            x-show="primaryTab === 'all' || primaryTab === '{{ $category->station->value }}'"
                             @click="activeCat = {{ $category->id }}"
-                            :style="activeCat === {{ $category->id }} ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
-                            :class="activeCat === {{ $category->id }} ? 'shadow-sm' : 'border border-sage hover:border-pine'"
-                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                            :style="Number(activeCat) === {{ $category->id }} ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
+                            class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
                         >
-                            @if ($iconKey === 'coffee')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 10h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5v-5zm12 1h2a2 2 0 010 4h-2M7 6c0-1 1-1.5 1-2.5M11 6c0-1 1-1.5 1-2.5" /></svg>
-                            @elseif ($iconKey === 'shot')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 5h10l-1.5 14h-7L7 5zm1.5 5h7" /></svg>
-                            @elseif ($iconKey === 'bottle')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 3h4v3l2 3v11a1 1 0 01-1 1H9a1 1 0 01-1-1V9l2-3V3z" /></svg>
-                            @elseif ($iconKey === 'drink')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
-                            @elseif ($iconKey === 'veg')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 19c7 0 13-6 14-14-8 1-14 7-14 14zm0 0l7-7" /></svg>
-                            @elseif ($iconKey === 'soup')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12h16a8 8 0 01-16 0zm4-5c0-1 1-1.5 1-2.5M12 7c0-1 1-1.5 1-2.5M16 7c0-1 1-1.5 1-2.5" /></svg>
-                            @elseif ($iconKey === 'fish')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12c3.5-4 8.5-5 13-2l5-3v10l-5-3c-4.5 3-9.5 2-13-2z" /></svg>
-                            @elseif ($iconKey === 'meal' || $iconKey === 'snack')
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16v10a2 2 0 01-2 2H6a2 2 0 01-2-2V7zm8 0v12M4 13h8" /></svg>
-                            @else
-                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
-                            @endif
+                            <x-menu-category-icon :name="$category->name" />
                             <span>{{ $category->name }}</span>
                         </button>
                     @endforeach
-                    <button
-                        type="button"
-                        wire:key="pos-cat-bucket"
-                        @click="activeCat = 'bucket'; bucketPriceFilter = null"
-                        :style="activeCat === 'bucket' ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ecfccb;color:#1b4332;'"
-                        :class="activeCat === 'bucket' ? 'shadow-sm' : 'border border-lime hover:bg-lime/25'"
-                        class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
-                    >
-                        <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 9h14l-1.5 10a1 1 0 01-1 .85H7.5a1 1 0 01-1-.85L5 9zm2 0a5 5 0 0110 0" />
-                        </svg>
-                        <span>Bucket (6 = −₱20)</span>
-                    </button>
                 </div>
 
                 <!-- Bucket Mix & Match Same-Price Filter -->
-                <div wire:ignore x-cloak x-show="activeCat === 'bucket'" class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime bg-lime/10 px-3 py-2 text-xs">
+                <div wire:ignore x-cloak x-show="primaryTab === 'bucket'" class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime bg-lime/10 px-3 py-2 text-xs">
                     <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-semibold text-forest">Bucket Price:</span>
                         <button
