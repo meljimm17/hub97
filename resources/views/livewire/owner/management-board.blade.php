@@ -84,7 +84,11 @@ new class extends Component
 
     public string $menuDescription = '';
 
+    public string $menuDrinkTemp = '';
+
     public bool $menuIsActive = true;
+
+    public bool $menuIsBucketEligible = false;
 
     /** @var list<array{inventory_item_id: int|string, quantity: string}> */
     public array $recipeRows = [];
@@ -350,7 +354,9 @@ new class extends Component
         $this->menuName = '';
         $this->menuPrice = '';
         $this->menuDescription = '';
+        $this->menuDrinkTemp = '';
         $this->menuIsActive = true;
+        $this->menuIsBucketEligible = false;
         $firstInv = $this->firstIngredientIdForCategory();
         $this->recipeRows = $firstInv ? [['inventory_item_id' => $firstInv, 'quantity' => '0.100']] : [];
     }
@@ -467,7 +473,9 @@ new class extends Component
                     'name' => trim($validated['menuName']),
                     'price' => round((float) $validated['menuPrice'], 2),
                     'description' => trim((string) ($validated['menuDescription'] ?? '')) ?: null,
+                    'drink_temp' => $this->menuDrinkTemp !== '' ? $this->menuDrinkTemp : null,
                     'is_active' => $this->menuIsActive,
+                    'is_bucket_eligible' => $this->menuIsBucketEligible,
                 ]);
             } else {
                 $item = MenuItem::query()->create([
@@ -475,7 +483,9 @@ new class extends Component
                     'name' => trim($validated['menuName']),
                     'price' => round((float) $validated['menuPrice'], 2),
                     'description' => trim((string) ($validated['menuDescription'] ?? '')) ?: null,
+                    'drink_temp' => $this->menuDrinkTemp !== '' ? $this->menuDrinkTemp : null,
                     'is_active' => $this->menuIsActive,
+                    'is_bucket_eligible' => $this->menuIsBucketEligible,
                     'sort_order' => ((int) MenuItem::query()->where('menu_category_id', (int) $validated['menuCategoryId'])->max('sort_order')) + 1,
                 ]);
             }
@@ -850,10 +860,26 @@ new class extends Component
                         <x-text-input wire:model="menuDescription" type="text" class="mt-1 block w-full text-xs" />
                     </div>
 
-                    <label class="inline-flex items-center gap-2 text-xs text-charcoal">
-                        <input type="checkbox" wire:model="menuIsActive" class="rounded border-sage text-forest focus:ring-pine">
-                        <span>Active on Menu</span>
-                    </label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <x-input-label value="Drink Temp (Optional)" />
+                            <select wire:model="menuDrinkTemp" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal">
+                                <option value="">None / Food</option>
+                                <option value="hot">Hot Drink</option>
+                                <option value="cold">Cold Drink</option>
+                            </select>
+                        </div>
+                        <div class="flex flex-col justify-end gap-1.5 pb-1">
+                            <label class="inline-flex items-center gap-2 text-xs text-charcoal">
+                                <input type="checkbox" wire:model="menuIsActive" class="rounded border-sage text-forest focus:ring-pine">
+                                <span>Active on Menu</span>
+                            </label>
+                            <label class="inline-flex items-center gap-2 text-xs text-charcoal">
+                                <input type="checkbox" wire:model="menuIsBucketEligible" class="rounded border-sage text-forest focus:ring-pine">
+                                <span>Bucket-Eligible (6 = −₱20)</span>
+                            </label>
+                        </div>
+                    </div>
 
                     @if ($isAlcoholicMenuCategory)
                         <div class="rounded-lg border border-sage bg-canvas/70 px-3 py-2 text-[11px] text-charcoal/70">

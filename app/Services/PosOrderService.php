@@ -83,6 +83,7 @@ class PosOrderService
                     'menu_item_id' => (int) $line['menu_item_id'],
                     'quantity' => $qty,
                     'notes' => isset($line['notes']) && trim((string) $line['notes']) !== '' ? trim((string) $line['notes']) : null,
+                    'customizations' => isset($line['customizations']) && is_array($line['customizations']) ? $line['customizations'] : null,
                 ];
             }
         }
@@ -106,8 +107,23 @@ class PosOrderService
                 ->get()
                 ->keyBy('id');
 
-            // Aggregate total required stock per inventory_item_id across all items in the round
+            // Collect any add-on inventory IDs referenced in customizations
+            $addonInvIds = [];
+            foreach ($cleanLines as $line) {
+                foreach (($line['customizations']['addons'] ?? []) as $addon) {
+                    $id = (int) ($addon['inventory_item_id'] ?? 0);
+                    if ($id > 0) {
+                        $addonInvIds[$id] = true;
+                    }
+                }
+            }
+            $addonInventory = $addonInvIds === []
+                ? collect()
+                : InventoryItem::query()->whereIn('id', array_keys($addonInvIds))->get()->keyBy('id');
+
+            // Aggregate total required stock per inventory_item_id across all items & add-ons in the round
             $requiredByIngredient = [];
+            $bucketEligibleQty = 0;
             foreach ($cleanLines as $line) {
                 /** @var MenuItem|null $menuItem */
                 $menuItem = $menuItems->get($line['menu_item_id']);
@@ -115,9 +131,29 @@ class PosOrderService
                     throw ValidationException::withMessages(['cart' => 'One of the selected menu items is unavailable.']);
                 }
 
+                if ($menuItem->is_bucket_eligible) {
+                    $bucketEligibleQty += $line['quantity'];
+                }
+
+                $removedIds = array_map('intval', $line['customizations']['removed'] ?? []);
+
                 foreach ($menuItem->menuIngredients as $recipe) {
                     $invId = $recipe->inventory_item_id;
+                    if (in_array($invId, $removedIds, true)) {
+                        continue;
+                    }
                     $requiredByIngredient[$invId] = ($requiredByIngredient[$invId] ?? 0.0) + ((float) $recipe->quantity * $line['quantity']);
+                }
+
+                foreach (($line['customizations']['addons'] ?? []) as $addon) {
+                    $invId = (int) ($addon['inventory_item_id'] ?? 0);
+                    $addonQty = max(0, (int) ($addon['qty'] ?? 0));
+                    /** @var InventoryItem|null $addonInv */
+                    $addonInv = $addonInventory->get($invId);
+                    if ($addonInv !== null && $addonQty > 0) {
+                        $perUnitDeduction = (float) ($addonInv->addon_qty ?? 1.0);
+                        $requiredByIngredient[$invId] = ($requiredByIngredient[$invId] ?? 0.0) + ($perUnitDeduction * $addonQty * $line['quantity']);
+                    }
                 }
             }
 
@@ -153,12 +189,71 @@ class PosOrderService
                 'confirmed_by' => $staff->id,
             ]);
 
+            $bucketCount = intdiv($bucketEligibleQty, 6);
+            $bucketDiscountRemaining = $bucketCount * 20.0;
+
             foreach ($cleanLines as $line) {
                 /** @var MenuItem $menuItem */
                 $menuItem = $menuItems->get($line['menu_item_id']);
                 $station = $menuItem->category->station;
-                $unitPrice = (float) $menuItem->price;
+                $basePrice = (float) $menuItem->price;
+                $addonExtra = 0.0;
+                $customSummary = [];
+                $storedAddons = [];
+                $removedIds = array_map('intval', $line['customizations']['removed'] ?? []);
+
+                if ($removedIds !== []) {
+                    $removedNames = InventoryItem::query()->whereIn('id', $removedIds)->pluck('name')->all();
+                    foreach ($removedNames as $rName) {
+                        $customSummary[] = "No {$rName}";
+                    }
+                }
+
+                foreach (($line['customizations']['addons'] ?? []) as $addon) {
+                    $invId = (int) ($addon['inventory_item_id'] ?? 0);
+                    $addonQty = max(0, (int) ($addon['qty'] ?? 0));
+                    /** @var InventoryItem|null $addonInv */
+                    $addonInv = $addonInventory->get($invId);
+                    if ($addonInv !== null && $addonQty > 0) {
+                        $unitAddonPrice = (float) ($addonInv->addon_price ?? 0);
+                        $addonExtra += $unitAddonPrice * $addonQty;
+                        $storedAddons[] = [
+                            'inventory_item_id' => $invId,
+                            'name' => $addonInv->name,
+                            'qty' => $addonQty,
+                            'deduct_per_unit' => (float) ($addonInv->addon_qty ?? 1.0),
+                            'price' => $unitAddonPrice,
+                        ];
+                        $customSummary[] = "+{$addonQty}× {$addonInv->name}";
+                    }
+                }
+
+                if (! empty($line['customizations']['ice'])) {
+                    $customSummary[] = '+Ice';
+                }
+
+                $unitPrice = round($basePrice + $addonExtra, 2);
                 $lineTotal = round($unitPrice * $line['quantity'], 2);
+
+                if ($menuItem->is_bucket_eligible && $bucketDiscountRemaining > 0) {
+                    $apply = min($bucketDiscountRemaining, $lineTotal);
+                    $lineTotal = round($lineTotal - $apply, 2);
+                    $bucketDiscountRemaining = round($bucketDiscountRemaining - $apply, 2);
+                    $customSummary[] = 'Bucket −₱'.number_format($apply, 0);
+                }
+
+                $combinedNotes = trim(implode(' · ', array_filter([
+                    $line['notes'],
+                    $customSummary !== [] ? implode(', ', $customSummary) : null,
+                ])));
+
+                $storedCustomizations = ($removedIds !== [] || $storedAddons !== [] || ! empty($line['customizations']['ice']))
+                    ? [
+                        'removed' => $removedIds,
+                        'addons' => $storedAddons,
+                        'ice' => ! empty($line['customizations']['ice']),
+                    ]
+                    : null;
 
                 $order->items()->create([
                     'menu_item_id' => $menuItem->id,
@@ -168,7 +263,8 @@ class PosOrderService
                     'quantity' => $line['quantity'],
                     'line_total' => $lineTotal,
                     'kitchen_status' => $station === Station::Kitchen ? KitchenStatus::Preparing : null,
-                    'notes' => $line['notes'],
+                    'notes' => $combinedNotes !== '' ? $combinedNotes : null,
+                    'customizations' => $storedCustomizations,
                 ]);
             }
 
@@ -228,10 +324,23 @@ class PosOrderService
 
             $restoreByIngredient = [];
             foreach ($lockedOrder->items as $orderItem) {
+                $removedIds = array_map('intval', $orderItem->customizations['removed'] ?? []);
                 $recipes = $orderItem->menuItem?->menuIngredients ?? collect();
                 foreach ($recipes as $recipe) {
                     $invId = $recipe->inventory_item_id;
+                    if (in_array($invId, $removedIds, true)) {
+                        continue;
+                    }
                     $restoreByIngredient[$invId] = ($restoreByIngredient[$invId] ?? 0.0) + ((float) $recipe->quantity * $orderItem->quantity);
+                }
+
+                foreach (($orderItem->customizations['addons'] ?? []) as $addon) {
+                    $invId = (int) ($addon['inventory_item_id'] ?? 0);
+                    $addonQty = max(0, (int) ($addon['qty'] ?? 0));
+                    $deductPerUnit = (float) ($addon['deduct_per_unit'] ?? 1.0);
+                    if ($invId > 0 && $addonQty > 0) {
+                        $restoreByIngredient[$invId] = ($restoreByIngredient[$invId] ?? 0.0) + ($deductPerUnit * $addonQty * $orderItem->quantity);
+                    }
                 }
             }
 

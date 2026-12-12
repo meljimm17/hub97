@@ -178,6 +178,45 @@ new class extends Component
         $this->flashBanner = "Restocked {$item->name} (+{$qty} {$item->unit}).";
     }
 
+    public function logStockTransaction(int $itemId, string $type, float $qty, string $reason): void
+    {
+        $cleanReason = trim($reason);
+        if ($qty <= 0 || $cleanReason === '') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'txReason' => 'Enter a positive quantity and reason.',
+            ]);
+        }
+
+        $movementType = StockMovementType::from($type);
+        $isReturn = $movementType === StockMovementType::EquipmentIn;
+
+        $item = DB::transaction(function () use ($itemId, $movementType, $qty, $cleanReason, $isReturn): InventoryItem {
+            /** @var InventoryItem $locked */
+            $locked = InventoryItem::query()->lockForUpdate()->findOrFail($itemId);
+            $delta = $isReturn ? round($qty, 3) : -round($qty, 3);
+            $next = max(0.0, round((float) $locked->stock_qty + $delta, 3));
+
+            $locked->update(['stock_qty' => $next]);
+
+            StockMovement::query()->create([
+                'inventory_item_id' => $locked->id,
+                'type' => $movementType,
+                'quantity' => $delta,
+                'balance_after' => $next,
+                'shift_date' => Shift::today()->toDateString(),
+                'user_id' => auth()->id(),
+                'notes' => $cleanReason,
+            ]);
+
+            return $locked;
+        });
+
+        AuditLog::record('Inventory', 'stock_transaction', "{$movementType->label()}: {$item->name} ({$qty} {$item->unit}) — {$cleanReason}", $item);
+
+        $this->dispatch('stock-tx-saved');
+        $this->flashBanner = "{$movementType->label()} logged for {$item->name}.";
+    }
+
     private function isAlcoholicCategory(?MenuCategory $category): bool
     {
         if ($category === null) {
@@ -315,12 +354,18 @@ new class extends Component
 <div
     x-on:bar-ing-saved.window="ingModal = false"
     x-on:bar-recipe-saved.window="recipeModal = false"
+    x-on:stock-tx-saved.window="txModal = false; txQty = '1'; txReason = ''"
     x-data="{
         station: 'all',
         lowOnly: false,
         q: '',
         ingModal: false,
         recipeModal: false,
+        txModal: false,
+        txItemId: '{{ $items->first()?->id ?? '' }}',
+        txType: 'damaged',
+        txQty: '1',
+        txReason: '',
         meta: @js($itemsMeta),
         showRow(id) {
             const m = this.meta[id];
@@ -357,6 +402,14 @@ new class extends Component
                 class="touch-manipulation rounded-lg border border-pine bg-surface px-3 py-1.5 text-xs font-semibold text-forest shadow-sm transition hover:bg-forest hover:text-white"
             >
                 + New Coffee / Drink
+            </button>
+
+            <button
+                type="button"
+                @click="txModal = true"
+                class="touch-manipulation rounded-lg border border-amber bg-amber/20 px-3 py-1.5 text-xs font-semibold text-charcoal shadow-sm transition hover:bg-amber"
+            >
+                Damage / Staff / Equip
             </button>
             @foreach (['all' => 'All Stations', 'bar' => 'Bar Stock', 'kitchen' => 'Kitchen Stock'] as $key => $label)
                 <button
@@ -666,6 +719,57 @@ new class extends Component
                 <div class="flex justify-end gap-2 pt-2">
                     <x-secondary-button @click="recipeModal = false">Cancel</x-secondary-button>
                     <x-primary-button class="text-xs">Create Drink &amp; Recipe</x-primary-button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL 3: LOG DAMAGED / EMPLOYEE CONSUMPTION / EQUIPMENT ISSUE & RETURN -->
+    <div x-cloak x-show="txModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/45 p-4">
+        <div @click.outside="txModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-5 shadow-md">
+            <div class="flex items-start justify-between border-b border-sage pb-3">
+                <div>
+                    <h3 class="text-base font-semibold text-forest">Log Stock Usage, Damage or Equipment</h3>
+                    <p class="text-xs text-charcoal/60">Records damaged/broken items, employee consumption, or billiard equipment issue/return.</p>
+                </div>
+                <button type="button" @click="txModal = false" class="text-sm text-charcoal/50 hover:text-charcoal">✕</button>
+            </div>
+
+            <form @submit.prevent="$wire.logStockTransaction(Number(txItemId), txType, parseFloat(txQty || 0), txReason)" class="mt-4 space-y-3">
+                <div>
+                    <x-input-label value="Transaction Type" />
+                    <select x-model="txType" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal">
+                        <option value="damaged">Damaged / Broken Item (Deduct)</option>
+                        <option value="employee_use">Employee Consumption / Internal Use (Deduct)</option>
+                        <option value="equipment_out">Equipment Issued (Cue Stick / Ball / Sleeve — Deduct)</option>
+                        <option value="equipment_in">Equipment Returned (Restore)</option>
+                    </select>
+                </div>
+
+                <div>
+                    <x-input-label value="Inventory / Equipment Item" />
+                    <select x-model="txItemId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal">
+                        @foreach ($items as $inv)
+                            <option value="{{ $inv->id }}">{{ $inv->name }} ({{ $inv->formattedQty() }} {{ $inv->unit }})</option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <x-input-label value="Quantity" />
+                        <x-text-input x-model="txQty" type="number" step="0.001" min="0.001" class="mt-1 block w-full text-xs tabular-nums" required />
+                    </div>
+                    <div class="col-span-2">
+                        <x-input-label value="Reason / Staff Name" />
+                        <x-text-input x-model="txReason" type="text" placeholder="e.g. Broken tip, Staff meal, Table 2 cue" class="mt-1 block w-full text-xs" required />
+                        <x-input-error :messages="$errors->get('txReason')" class="mt-1" />
+                    </div>
+                </div>
+
+                <div class="flex justify-end gap-2 border-t border-sage pt-3">
+                    <x-secondary-button @click="txModal = false">Cancel</x-secondary-button>
+                    <x-primary-button class="text-xs">Save Record</x-primary-button>
                 </div>
             </form>
         </div>

@@ -56,19 +56,26 @@ class MenuAndInventorySeeder extends Seeder
                 ['name' => 'Garlic & Onion', 'station' => Station::Kitchen, 'category_tags' => ['Chicken', 'Fish', 'Pork', 'Beef', 'Vegetables', 'Pulutan & Rice Meals'], 'unit' => 'kg', 'stock_qty' => 3.000, 'min_qty' => 0.800, 'unit_cost' => 140.00],
                 ['name' => 'Crispy Pork Chicharon', 'station' => Station::Kitchen, 'category_tags' => ['Pulutan & Rice Meals'], 'unit' => 'kg', 'stock_qty' => 3.000, 'min_qty' => 0.800, 'unit_cost' => 360.00],
 
-                // Bar & Cafe stock
-                ['name' => 'Arabica Espresso Beans', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'g', 'stock_qty' => 2000.000, 'min_qty' => 400.000, 'unit_cost' => 1.10],
-                ['name' => 'Fresh Whole Milk', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'ml', 'stock_qty' => 6000.000, 'min_qty' => 1500.000, 'unit_cost' => 0.11],
-                ['name' => 'Caramel & Condensed Syrup', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'ml', 'stock_qty' => 2500.000, 'min_qty' => 500.000, 'unit_cost' => 0.25],
+                // Bar & Cafe stock (with optional per-shot add-on price & qty)
+                ['name' => 'Arabica Espresso Beans', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'g', 'stock_qty' => 2000.000, 'min_qty' => 400.000, 'unit_cost' => 1.10, 'addon_price' => 30.00, 'addon_qty' => 18.000],
+                ['name' => 'Fresh Whole Milk', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'ml', 'stock_qty' => 6000.000, 'min_qty' => 1500.000, 'unit_cost' => 0.11, 'addon_price' => 25.00, 'addon_qty' => 60.000],
+                ['name' => 'Caramel & Condensed Syrup', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'ml', 'stock_qty' => 2500.000, 'min_qty' => 500.000, 'unit_cost' => 0.25, 'addon_price' => 25.00, 'addon_qty' => 15.000],
                 ['name' => 'Fresh Ripe Mango Pulp', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'pcs', 'stock_qty' => 20.000, 'min_qty' => 6.000, 'unit_cost' => 35.00],
                 ['name' => 'Coca-Cola Regular Can', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'can', 'stock_qty' => 36.000, 'min_qty' => 12.000, 'unit_cost' => 32.00],
                 ['name' => 'Sprite Lemon-Lime Can', 'station' => Station::Bar, 'category_tags' => ['Coffee & Non-Alcoholic'], 'unit' => 'can', 'stock_qty' => 24.000, 'min_qty' => 10.000, 'unit_cost' => 32.00],
                 ['name' => 'San Miguel Pale Pilsen Can', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'can', 'stock_qty' => 48.000, 'min_qty' => 12.000, 'unit_cost' => 52.00],
                 ['name' => 'San Miguel Light Bottle', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'bottle', 'stock_qty' => 36.000, 'min_qty' => 12.000, 'unit_cost' => 55.00],
                 ['name' => 'Heineken Silver Premium Can', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'can', 'stock_qty' => 18.000, 'min_qty' => 6.000, 'unit_cost' => 78.00],
-                ['name' => 'White Rum & Citrus Mix', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'ml', 'stock_qty' => 3000.000, 'min_qty' => 750.000, 'unit_cost' => 0.45],
-                ['name' => 'Jose Cuervo Gold Tequila', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'ml', 'stock_qty' => 1500.000, 'min_qty' => 350.000, 'unit_cost' => 1.60],
-                ['name' => 'Alfonso I Light Brandy Bottle', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks'], 'unit' => 'bottle', 'stock_qty' => 8.000, 'min_qty' => 3.000, 'unit_cost' => 390.00],
+                ['name' => 'White Rum & Citrus Mix', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks', 'One Shot Drinks'], 'unit' => 'ml', 'stock_qty' => 3000.000, 'min_qty' => 750.000, 'unit_cost' => 0.45, 'addon_price' => 90.00, 'addon_qty' => 30.000],
+                ['name' => 'Jose Cuervo Gold Tequila', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks', 'One Shot Drinks'], 'unit' => 'ml', 'stock_qty' => 1500.000, 'min_qty' => 350.000, 'unit_cost' => 1.60, 'addon_price' => 120.00, 'addon_qty' => 30.000],
+                ['name' => 'Alfonso I Light Brandy Bottle', 'station' => Station::Bar, 'category_tags' => ['Alcoholic Drinks', 'One Shot Drinks'], 'unit' => 'bottle', 'stock_qty' => 8.000, 'min_qty' => 3.000, 'unit_cost' => 390.00],
+
+                // Billiard Equipment & Operational Supplies
+                ['name' => 'Cue Stick', 'station' => Station::Bar, 'item_type' => 'equipment', 'unit' => 'pcs', 'stock_qty' => 12.000, 'min_qty' => 4.000, 'unit_cost' => 1200.00],
+                ['name' => 'Cue Ball', 'station' => Station::Bar, 'item_type' => 'equipment', 'unit' => 'pcs', 'stock_qty' => 6.000, 'min_qty' => 2.000, 'unit_cost' => 450.00],
+                ['name' => 'Finger Sleeve', 'station' => Station::Bar, 'item_type' => 'equipment', 'unit' => 'pcs', 'stock_qty' => 15.000, 'min_qty' => 5.000, 'unit_cost' => 80.00],
+                ['name' => 'Cue Tip Shaper', 'station' => Station::Bar, 'item_type' => 'equipment', 'unit' => 'pcs', 'stock_qty' => 4.000, 'min_qty' => 1.000, 'unit_cost' => 220.00],
+                ['name' => 'Tissue', 'station' => Station::Bar, 'item_type' => 'supply', 'unit' => 'pack', 'stock_qty' => 30.000, 'min_qty' => 8.000, 'unit_cost' => 35.00],
             ];
 
             $inventoryByName = [];
@@ -89,10 +96,13 @@ class MenuAndInventorySeeder extends Seeder
                 } else {
                     $existing->update([
                         'station' => $invData['station'],
-                        'category_tags' => $invData['category_tags'],
+                        'item_type' => $invData['item_type'] ?? 'ingredient',
+                        'category_tags' => $invData['category_tags'] ?? null,
                         'unit' => $invData['unit'],
                         'min_qty' => $invData['min_qty'],
                         'unit_cost' => $invData['unit_cost'],
+                        'addon_price' => $invData['addon_price'] ?? $existing->addon_price,
+                        'addon_qty' => $invData['addon_qty'] ?? $existing->addon_qty,
                     ]);
                     $item = $existing;
                 }
@@ -161,12 +171,12 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Bar,
                     'sort_order' => 7,
                     'items' => [
-                        ['name' => 'Brewed Coffee', 'price' => 95.00, 'description' => 'Freshly pulled double-shot hot or iced Americano.', 'recipe' => ['Arabica Espresso Beans' => 18.000]],
-                        ['name' => 'Iced Spanish Latte', 'price' => 145.00, 'description' => 'Espresso over cold milk and sweetened condensed cream.', 'recipe' => ['Arabica Espresso Beans' => 18.000, 'Fresh Whole Milk' => 180.000, 'Caramel & Condensed Syrup' => 30.000]],
-                        ['name' => 'Caramel Frappe', 'price' => 165.00, 'description' => 'Ice-blended espresso frappe drizzled with caramel.', 'recipe' => ['Arabica Espresso Beans' => 18.000, 'Fresh Whole Milk' => 160.000, 'Caramel & Condensed Syrup' => 45.000]],
-                        ['name' => 'Fresh Mango Shake', 'price' => 140.00, 'description' => 'Blended sweet Philippine mango fruit shake.', 'recipe' => ['Fresh Ripe Mango Pulp' => 1.000, 'Fresh Whole Milk' => 80.000]],
-                        ['name' => 'Coke Can', 'price' => 65.00, 'description' => 'Ice-cold 320ml Coca-Cola can.', 'recipe' => ['Coca-Cola Regular Can' => 1.000]],
-                        ['name' => 'Sprite Can', 'price' => 65.00, 'description' => 'Ice-cold 320ml Sprite lemon-lime can.', 'recipe' => ['Sprite Lemon-Lime Can' => 1.000]],
+                        ['name' => 'Brewed Coffee', 'price' => 95.00, 'drink_temp' => 'hot', 'description' => 'Freshly pulled double-shot hot or iced Americano.', 'recipe' => ['Arabica Espresso Beans' => 18.000]],
+                        ['name' => 'Iced Spanish Latte', 'price' => 145.00, 'drink_temp' => 'cold', 'description' => 'Espresso over cold milk and sweetened condensed cream.', 'recipe' => ['Arabica Espresso Beans' => 18.000, 'Fresh Whole Milk' => 180.000, 'Caramel & Condensed Syrup' => 30.000]],
+                        ['name' => 'Caramel Frappe', 'price' => 165.00, 'drink_temp' => 'cold', 'description' => 'Ice-blended espresso frappe drizzled with caramel.', 'recipe' => ['Arabica Espresso Beans' => 18.000, 'Fresh Whole Milk' => 160.000, 'Caramel & Condensed Syrup' => 45.000]],
+                        ['name' => 'Fresh Mango Shake', 'price' => 140.00, 'drink_temp' => 'cold', 'description' => 'Blended sweet Philippine mango fruit shake.', 'recipe' => ['Fresh Ripe Mango Pulp' => 1.000, 'Fresh Whole Milk' => 80.000]],
+                        ['name' => 'Coke Can', 'price' => 65.00, 'drink_temp' => 'cold', 'description' => 'Ice-cold 320ml Coca-Cola can.', 'recipe' => ['Coca-Cola Regular Can' => 1.000]],
+                        ['name' => 'Sprite Can', 'price' => 65.00, 'drink_temp' => 'cold', 'description' => 'Ice-cold 320ml Sprite lemon-lime can.', 'recipe' => ['Sprite Lemon-Lime Can' => 1.000]],
                     ],
                 ],
                 [
@@ -174,13 +184,22 @@ class MenuAndInventorySeeder extends Seeder
                     'station' => Station::Bar,
                     'sort_order' => 8,
                     'items' => [
-                        ['name' => 'Mojito Pitcher', 'price' => 390.00, 'description' => '1.5L sharing pitcher of white rum, lime, and mint.', 'recipe' => ['White Rum & Citrus Mix' => 300.000]],
-                        ['name' => 'San Miguel Pale Pilsen', 'price' => 90.00, 'description' => 'Chilled 330ml Pale Pilsen can.', 'recipe' => ['San Miguel Pale Pilsen Can' => 1.000]],
-                        ['name' => 'San Miguel Light', 'price' => 95.00, 'description' => 'Chilled 330ml San Miguel Light bottle.', 'recipe' => ['San Miguel Light Bottle' => 1.000]],
-                        ['name' => 'Heineken Premium Can', 'price' => 135.00, 'description' => 'Imported chilled Heineken Silver can.', 'recipe' => ['Heineken Silver Premium Can' => 1.000]],
-                        ['name' => 'Classic Margarita', 'price' => 195.00, 'description' => 'Tequila, lime citrus, and salt rim cocktail.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000, 'White Rum & Citrus Mix' => 45.000]],
-                        ['name' => 'Tequila Shot', 'price' => 130.00, 'description' => '45ml chilled Jose Cuervo Gold shot with lime.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000]],
+                        ['name' => 'Mojito Pitcher', 'price' => 390.00, 'drink_temp' => 'cold', 'description' => '1.5L sharing pitcher of white rum, lime, and mint.', 'recipe' => ['White Rum & Citrus Mix' => 300.000]],
+                        ['name' => 'San Miguel Pale Pilsen', 'price' => 90.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml Pale Pilsen can.', 'recipe' => ['San Miguel Pale Pilsen Can' => 1.000]],
+                        ['name' => 'San Miguel Light', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml San Miguel Light bottle.', 'recipe' => ['San Miguel Light Bottle' => 1.000]],
+                        ['name' => 'Heineken Premium Can', 'price' => 135.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Imported chilled Heineken Silver can.', 'recipe' => ['Heineken Silver Premium Can' => 1.000]],
+                        ['name' => 'Classic Margarita', 'price' => 195.00, 'drink_temp' => 'cold', 'description' => 'Tequila, lime citrus, and salt rim cocktail.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000, 'White Rum & Citrus Mix' => 45.000]],
+                        ['name' => 'Tequila Shot', 'price' => 130.00, 'drink_temp' => 'cold', 'description' => '45ml chilled Jose Cuervo Gold shot with lime.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000]],
                         ['name' => 'Alfonso Light Bottle', 'price' => 750.00, 'description' => 'Full 1L bottle of Alfonso I Light brandy for the table.', 'recipe' => ['Alfonso I Light Brandy Bottle' => 1.000]],
+                    ],
+                ],
+                [
+                    'name' => 'One Shot Drinks',
+                    'station' => Station::Bar,
+                    'sort_order' => 9,
+                    'items' => [
+                        ['name' => 'Tequila 1-Shot (30ml)', 'price' => 120.00, 'drink_temp' => 'cold', 'description' => 'Single 30ml Jose Cuervo Gold shot served with lime & salt.', 'recipe' => ['Jose Cuervo Gold Tequila' => 30.000]],
+                        ['name' => 'White Rum 1-Shot (30ml)', 'price' => 90.00, 'drink_temp' => 'cold', 'description' => 'Single 30ml white rum & citrus shot.', 'recipe' => ['White Rum & Citrus Mix' => 30.000]],
                     ],
                 ],
             ];
@@ -203,7 +222,9 @@ class MenuAndInventorySeeder extends Seeder
                         [
                             'price' => $itemData['price'],
                             'description' => $itemData['description'],
+                            'drink_temp' => $itemData['drink_temp'] ?? null,
                             'is_active' => true,
+                            'is_bucket_eligible' => $itemData['is_bucket_eligible'] ?? false,
                             'sort_order' => $idx + 1,
                         ]
                     );

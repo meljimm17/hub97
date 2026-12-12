@@ -160,9 +160,9 @@ new class extends Component
     }
 
     /**
-     * @param  array<int|string, int>  $quantities
+     * @param  array<int|string, mixed>  $quantitiesOrLines
      */
-    public function submitDraftRound(array $quantities, PosOrderService $posService): void
+    public function submitDraftRound(array $quantitiesOrLines, PosOrderService $posService): void
     {
         if ($this->selectedTabId === null) {
             throw ValidationException::withMessages(['cart' => 'Start a table timer or open a Counter Tab first.']);
@@ -170,11 +170,21 @@ new class extends Component
 
         $tab = Tab::query()->findOrFail($this->selectedTabId);
         $lines = [];
-        foreach ($quantities as $itemId => $qty) {
-            if ((int) $qty > 0) {
+        foreach ($quantitiesOrLines as $key => $val) {
+            if (is_array($val) && isset($val['menu_item_id'])) {
+                $qty = (int) ($val['quantity'] ?? 0);
+                if ($qty > 0) {
+                    $lines[] = [
+                        'menu_item_id' => (int) $val['menu_item_id'],
+                        'quantity' => $qty,
+                        'notes' => $val['notes'] ?? null,
+                        'customizations' => $val['customizations'] ?? null,
+                    ];
+                }
+            } elseif ((int) $val > 0) {
                 $lines[] = [
-                    'menu_item_id' => (int) $itemId,
-                    'quantity' => (int) $qty,
+                    'menu_item_id' => (int) $key,
+                    'quantity' => (int) $val,
                 ];
             }
         }
@@ -203,27 +213,43 @@ new class extends Component
         BillingService $billingService,
         bool $isExact = false,
     ): void {
-        $tab = Tab::query()->findOrFail($tabId);
-        $method = PaymentMethod::from($methodValue);
+        try {
+            $tab = Tab::query()->findOrFail($tabId);
+            $method = PaymentMethod::from($methodValue);
 
-        if ($isExact && $method === PaymentMethod::Cash) {
-            $preview = $billingService->preview($tab);
-            $tendered = $preview['total_due'];
+            if ($isExact && $method === PaymentMethod::Cash) {
+                $preview = $billingService->preview($tab);
+                $tendered = $preview['total_due'];
+            }
+
+            if ($method === PaymentMethod::Cash && $tendered <= 0) {
+                $preview ??= $billingService->preview($tab);
+                if ($preview['total_due'] > 0) {
+                    throw ValidationException::withMessages([
+                        'amount_tendered' => 'Please enter the cash amount tendered.',
+                    ]);
+                }
+            }
+
+            $receipt = $billingService->checkout(
+                tab: $tab,
+                paymentMethod: $method,
+                amountTendered: $tendered,
+                paymentReference: $reference,
+                cashier: auth()->user(),
+            );
+
+            $this->showCheckoutModal = false;
+            $this->cart = [];
+            $this->selectedTabId = Tab::query()->where('status', TabStatus::Open->value)->latest('id')->value('id');
+
+            $this->redirect(route('cashier.receipts.show', $receipt), navigate: true);
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            report($e);
+            $this->addError('checkout_error', 'Unable to complete payment. Please check the amount tendered and try again.');
         }
-
-        $receipt = $billingService->checkout(
-            tab: $tab,
-            paymentMethod: $method,
-            amountTendered: $tendered,
-            paymentReference: $reference,
-            cashier: auth()->user(),
-        );
-
-        $this->showCheckoutModal = false;
-        $this->cart = [];
-        $this->selectedTabId = Tab::query()->where('status', TabStatus::Open->value)->latest('id')->value('id');
-
-        $this->redirect(route('cashier.receipts.show', $receipt), navigate: true);
     }
 
     // Backwards-compatible methods for Volt tests & fallback actions
@@ -576,11 +602,37 @@ new class extends Component
                 'name' => $mi->name,
                 'price' => (float) $mi->price,
                 'catId' => $mi->menu_category_id,
+                'station' => $mi->category?->station->value ?? 'kitchen',
+                'temp' => $mi->drink_temp,
+                'bucketEligible' => (bool) $mi->is_bucket_eligible,
+                'ingredients' => $mi->menuIngredients->map(fn ($r) => [
+                    'id' => $r->inventory_item_id,
+                    'name' => $r->inventoryItem?->name ?? 'Ingredient',
+                    'qty' => (float) $r->quantity,
+                    'unit' => $r->inventoryItem?->unit ?? '',
+                ])->values()->all(),
                 'search' => strtolower($mi->name.' '.($mi->description ?? '').' '.($mi->category?->name ?? '')),
                 'soldOut' => $mi->isSoldOut(),
                 'max' => $mi->availableServings(),
             ];
         }
+
+        $addonShots = \App\Models\InventoryItem::query()
+            ->where('is_archived', false)
+            ->whereNotNull('addon_price')
+            ->where('addon_price', '>', 0)
+            ->orderBy('name')
+            ->get()
+            ->map(fn ($inv) => [
+                'id' => $inv->id,
+                'name' => $inv->name,
+                'unit' => $inv->unit,
+                'price' => (float) $inv->addon_price,
+                'deduct' => (float) ($inv->addon_qty ?? 1),
+                'stock' => (float) $inv->stock_qty,
+            ])
+            ->values()
+            ->all();
 
         $readyToServeItems = OrderItem::query()
             ->with(['order.tab.tableSession.segments.table'])
@@ -611,6 +663,7 @@ new class extends Component
             'categories' => $categories,
             'menuItems' => $menuItems,
             'catalogJs' => $catalogJs,
+            'addonShots' => $addonShots,
             'openTabs' => $openTabs,
             'selectedTab' => $selectedTab,
             'billingPreview' => $billingPreview,
@@ -622,17 +675,27 @@ new class extends Component
 
 <div
     wire:poll.5s.visible
-    x-on:round-confirmed.window="draftCart = {}; cartNotice = ''; sessionStorage.removeItem('hub97_pos_draft')"
+    x-on:round-confirmed.window="draftCart = {}; draftCustomLines = []; cartNotice = ''; sessionStorage.removeItem('hub97_pos_draft')"
     x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
     x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
         activeCat: null,
+        tempFilter: 'all',
         searchQuery: '',
         catalog: {},
+        addonShots: @js($addonShots),
         selectedTabId: @entangle('selectedTabId'),
         draftCart: {},
+        draftCustomLines: [],
         cartNotice: '',
+
+        // Drink customization & 1-shot modal
+        customizeModal: false,
+        customItemId: null,
+        customRemoved: [],
+        customAddons: {},
+        customIce: false,
 
         // Instant 0ms modals
         walkInModal: false,
@@ -679,6 +742,7 @@ new class extends Component
             const item = this.catalog[itemId];
             if (!item) return true;
             if (this.activeCat !== null && item.catId !== this.activeCat) return false;
+            if (this.tempFilter !== 'all' && item.temp !== this.tempFilter) return false;
             if (this.searchQuery.trim() !== '' && !item.search.includes(this.searchQuery.trim().toLowerCase())) return false;
             return true;
         },
@@ -691,12 +755,88 @@ new class extends Component
             }
             const item = this.catalog[itemId];
             if (!item || item.soldOut) return;
+
+            // Bar non-bucket drinks open the 1-shot & ingredient customization modal
+            if (item.station === 'bar' && !item.bucketEligible) {
+                this.openCustomize(itemId);
+                return;
+            }
+
             const current = this.draftCart[itemId] || 0;
             if (item.max !== null && (current + 1) > item.max) {
                 this.cartNotice = `Only ${item.max} serving(s) of ${item.name} available in stock.`;
                 return;
             }
             this.draftCart = { ...this.draftCart, [itemId]: current + 1 };
+        },
+        openCustomize(itemId) {
+            this.customItemId = itemId;
+            this.customRemoved = [];
+            this.customAddons = {};
+            this.customIce = false;
+            this.customizeModal = true;
+        },
+        toggleRemoveIng(ingId) {
+            if (this.customRemoved.includes(ingId)) {
+                this.customRemoved = this.customRemoved.filter(id => id !== ingId);
+            } else {
+                this.customRemoved = [...this.customRemoved, ingId];
+            }
+        },
+        incAddon(addonId) {
+            const cur = this.customAddons[addonId] || 0;
+            this.customAddons = { ...this.customAddons, [addonId]: cur + 1 };
+        },
+        decAddon(addonId) {
+            const cur = this.customAddons[addonId] || 0;
+            const next = { ...this.customAddons };
+            if (cur <= 1) delete next[addonId];
+            else next[addonId] = cur - 1;
+            this.customAddons = next;
+        },
+        confirmCustomize() {
+            const item = this.catalog[this.customItemId];
+            if (!item) return;
+
+            const addonsList = [];
+            const summary = [];
+            let extraPrice = 0;
+
+            if (this.customRemoved.length > 0) {
+                for (const rId of this.customRemoved) {
+                    const found = (item.ingredients || []).find(i => i.id === rId);
+                    if (found) summary.push('No ' + found.name);
+                }
+            }
+
+            for (const [aId, qty] of Object.entries(this.customAddons)) {
+                if (qty > 0) {
+                    const shot = this.addonShots.find(s => s.id === Number(aId));
+                    if (shot) {
+                        extraPrice += shot.price * qty;
+                        addonsList.push({ inventory_item_id: shot.id, qty: qty });
+                        summary.push('+' + qty + 'x ' + shot.name);
+                    }
+                }
+            }
+
+            if (this.customIce) summary.push('+Ice');
+
+            const unitPrice = Math.round((item.price + extraPrice) * 100) / 100;
+            this.draftCustomLines.push({
+                uid: Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+                id: item.id,
+                name: item.name,
+                price: unitPrice,
+                qty: 1,
+                summary: summary.join(', '),
+                customizations: {
+                    removed: [...this.customRemoved],
+                    addons: addonsList,
+                    ice: this.customIce,
+                },
+            });
+            this.customizeModal = false;
         },
         decItem(itemId) {
             this.cartNotice = '';
@@ -709,19 +849,76 @@ new class extends Component
             }
             this.draftCart = next;
         },
+        decCustomLine(uid) {
+            const idx = this.draftCustomLines.findIndex(l => l.uid === uid);
+            if (idx === -1) return;
+            if (this.draftCustomLines[idx].qty <= 1) {
+                this.draftCustomLines.splice(idx, 1);
+            } else {
+                this.draftCustomLines[idx].qty -= 1;
+            }
+        },
+        incCustomLine(uid) {
+            const idx = this.draftCustomLines.findIndex(l => l.uid === uid);
+            if (idx !== -1) {
+                this.draftCustomLines[idx].qty += 1;
+            }
+        },
+        removeDraftLine(line) {
+            if (line.uid) {
+                this.draftCustomLines = this.draftCustomLines.filter(l => l.uid !== line.uid);
+            } else {
+                const next = { ...this.draftCart };
+                delete next[line.id];
+                this.draftCart = next;
+            }
+            this.cartNotice = '';
+        },
         draftLines() {
-            return Object.entries(this.draftCart)
+            const std = Object.entries(this.draftCart)
                 .filter(([id, qty]) => qty > 0 && this.catalog[id])
                 .map(([id, qty]) => ({
+                    uid: null,
                     id: Number(id),
                     name: this.catalog[id].name,
                     price: this.catalog[id].price,
                     qty: qty,
+                    summary: '',
+                    bucketEligible: !!this.catalog[id].bucketEligible,
                     total: Math.round(this.catalog[id].price * qty * 100) / 100,
+                    customizations: null,
                 }));
+
+            const cust = this.draftCustomLines.map(l => ({
+                uid: l.uid,
+                id: l.id,
+                name: l.name,
+                price: l.price,
+                qty: l.qty,
+                summary: l.summary,
+                bucketEligible: false,
+                total: Math.round(l.price * l.qty * 100) / 100,
+                customizations: l.customizations,
+            }));
+
+            return [...std, ...cust];
+        },
+        bucketCount() {
+            const eligibleQty = this.draftLines()
+                .filter(l => l.bucketEligible)
+                .reduce((sum, l) => sum + l.qty, 0);
+            return Math.floor(eligibleQty / 6);
         },
         draftSubtotal() {
-            return this.draftLines().reduce((sum, l) => sum + l.total, 0);
+            const raw = this.draftLines().reduce((sum, l) => sum + l.total, 0);
+            return Math.max(0, Math.round((raw - (this.bucketCount() * 20)) * 100) / 100);
+        },
+        draftPayload() {
+            return this.draftLines().map(l => ({
+                menu_item_id: l.id,
+                quantity: l.qty,
+                customizations: l.customizations,
+            }));
         },
         openWalkIn(tableId, tableName) {
             this.walkInTableId = tableId;
@@ -1188,6 +1385,21 @@ new class extends Component
                     @endforeach
                 </div>
 
+                <!-- Hot / Cold Drink Filter -->
+                <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span class="font-medium text-charcoal/55">Drink Temp:</span>
+                    @foreach (['all' => 'All', 'hot' => 'Hot Drinks', 'cold' => 'Cold Drinks'] as $tKey => $tLabel)
+                        <button
+                            type="button"
+                            @click="tempFilter = '{{ $tKey }}'"
+                            :class="tempFilter === '{{ $tKey }}' ? 'border-pine bg-pine/15 font-semibold text-forest' : 'border-sage bg-white text-charcoal/70 hover:border-pine'"
+                            class="touch-manipulation rounded-full border px-2.5 py-0.5 transition"
+                        >
+                            {{ $tLabel }}
+                        </button>
+                    @endforeach
+                </div>
+
                 <div x-cloak x-show="cartNotice !== ''" x-text="cartNotice" class="mt-3 rounded-lg border border-amber bg-amber/20 px-3.5 py-2 text-xs font-medium text-charcoal"></div>
 
                 @error('cart')
@@ -1403,7 +1615,7 @@ new class extends Component
                                 <button
                                     type="button"
                                     x-show="draftLines().length > 0"
-                                    @click="draftCart = {}; cartNotice = ''"
+                                    @click="draftCart = {}; draftCustomLines = []; cartNotice = ''"
                                     class="text-xs text-charcoal/50 hover:text-red-700"
                                 >Clear</button>
                             </div>
@@ -1414,24 +1626,25 @@ new class extends Component
 
                             <div x-show="draftLines().length > 0">
                                 <div class="mt-3 divide-y divide-sage">
-                                    <template x-for="line in draftLines()" :key="line.id">
+                                    <template x-for="line in draftLines()" :key="line.uid || ('std-' + line.id)">
                                         <div class="py-2 first:pt-0 last:pb-0">
                                             <div class="flex items-center justify-between gap-2">
                                                 <div class="min-w-0">
                                                     <div class="truncate text-xs font-semibold text-charcoal" x-text="line.name"></div>
                                                     <div class="text-[11px] tabular-nums text-charcoal/55" x-text="formatPeso(line.price) + ' each'"></div>
+                                                    <div x-show="line.summary" class="text-[11px] font-medium text-pine" x-text="line.summary"></div>
                                                 </div>
 
                                                 <div class="flex items-center gap-2">
                                                     <div class="inline-flex items-center rounded-lg border border-sage bg-canvas">
-                                                        <button type="button" @click="decItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
+                                                        <button type="button" @click="line.uid ? decCustomLine(line.uid) : decItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">−</button>
                                                         <span class="px-2.5 text-xs font-semibold tabular-nums" x-text="line.qty"></span>
-                                                        <button type="button" @click="tapItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
+                                                        <button type="button" @click="line.uid ? incCustomLine(line.uid) : tapItem(line.id)" class="touch-manipulation px-3 py-1.5 text-xs font-semibold text-charcoal hover:text-forest">+</button>
                                                     </div>
                                                     <span class="w-16 text-right text-xs font-semibold tabular-nums text-charcoal" x-text="formatPeso(line.total)"></span>
                                                     <button
                                                         type="button"
-                                                        @click="delete draftCart[line.id]; cartNotice = ''"
+                                                        @click="removeDraftLine(line)"
                                                         class="touch-manipulation rounded p-1 text-xs font-semibold text-charcoal/45 transition hover:bg-red-50 hover:text-red-700"
                                                         title="Remove item"
                                                         aria-label="Remove item"
@@ -1442,6 +1655,11 @@ new class extends Component
                                     </template>
                                 </div>
 
+                                <div x-cloak x-show="bucketCount() > 0" class="mt-2.5 flex items-center justify-between rounded-lg border border-lime bg-lime/15 px-3 py-1.5 text-xs font-semibold text-forest">
+                                    <span x-text="bucketCount() + ' Bucket(s) Applied (6 drinks/bucket)'"></span>
+                                    <span class="tabular-nums" x-text="'−' + formatPeso(bucketCount() * 20)"></span>
+                                </div>
+
                                 <div class="mt-3 flex items-center justify-between border-t border-sage pt-3">
                                     <span class="text-xs font-medium text-charcoal/70">Draft Round Subtotal</span>
                                     <span class="text-sm font-semibold tabular-nums text-forest" x-text="formatPeso(draftSubtotal())"></span>
@@ -1449,7 +1667,7 @@ new class extends Component
 
                                 <button
                                     type="button"
-                                    @click="$wire.submitDraftRound(draftCart)"
+                                    @click="$wire.submitDraftRound(draftPayload())"
                                     wire:loading.attr="disabled"
                                     wire:target="submitDraftRound"
                                     class="mt-3 w-full rounded-lg bg-forest px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-pine disabled:opacity-55"
@@ -1724,6 +1942,9 @@ new class extends Component
                 @error('tab')
                     <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">{{ $message }}</div>
                 @enderror
+                @error('checkout_error')
+                    <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">{{ $message }}</div>
+                @enderror
 
                 <div class="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-sage bg-white p-3.5 text-xs">
                     @foreach ($billingPreview['segments'] as $segLine)
@@ -1841,6 +2062,80 @@ new class extends Component
             >
                 Review & Confirm ↓
             </button>
+        </div>
+    </div>
+
+    <!-- MODAL 5: DRINK CUSTOMIZATION & 1-SHOT ADD-ON MODAL -->
+    <div x-cloak x-show="customizeModal" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/45 p-4">
+        <div @click.outside="customizeModal = false" class="my-8 w-full max-w-md rounded-lg border border-sage bg-canvas p-5 shadow-md">
+            <div class="flex items-start justify-between gap-2 border-b border-sage pb-3">
+                <div>
+                    <h3 class="text-base font-semibold text-forest" x-text="catalog[customItemId]?.name || 'Customize Drink'"></h3>
+                    <p class="text-xs text-charcoal/60">
+                        Base price: <span class="font-semibold tabular-nums text-forest" x-text="formatPeso(catalog[customItemId]?.price || 0)"></span>
+                    </p>
+                </div>
+                <button type="button" @click="customizeModal = false" class="text-sm text-charcoal/50 hover:text-charcoal">✕</button>
+            </div>
+
+            <!-- Default Ingredients (Remove/Less at ₱0) -->
+            <div x-show="(catalog[customItemId]?.ingredients || []).length > 0" class="mt-3">
+                <div class="text-xs font-semibold uppercase tracking-wide text-charcoal/70">Default Ingredients (Check to Remove / Less · Free)</div>
+                <div class="mt-2 flex flex-wrap gap-2">
+                    <template x-for="ing in (catalog[customItemId]?.ingredients || [])" :key="ing.id">
+                        <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-sage bg-white px-2.5 py-1.5 text-xs text-charcoal hover:border-pine">
+                            <input
+                                type="checkbox"
+                                :checked="customRemoved.includes(ing.id)"
+                                @change="toggleRemoveIng(ing.id)"
+                                class="rounded border-sage text-forest focus:ring-pine"
+                            >
+                            <span>No <span x-text="ing.name"></span> (<span class="tabular-nums text-charcoal/55" x-text="ing.qty + ' ' + ing.unit"></span>)</span>
+                        </label>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Add 1-Shot / Extra Ingredients from Inventory -->
+            <div x-show="addonShots.length > 0" class="mt-4 border-t border-sage pt-3">
+                <div class="text-xs font-semibold uppercase tracking-wide text-forest">Add 1-Shot / Extra Ingredients</div>
+                <div class="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                    <template x-for="shot in addonShots" :key="shot.id">
+                        <div class="flex items-center justify-between gap-2 rounded-lg border border-sage bg-white px-3 py-2 text-xs">
+                            <div class="min-w-0">
+                                <div class="truncate font-medium text-charcoal" x-text="shot.name"></div>
+                                <div class="text-[11px] tabular-nums text-charcoal/60">
+                                    +<span x-text="formatPeso(shot.price)"></span> per <span x-text="shot.deduct + ' ' + shot.unit"></span>
+                                </div>
+                            </div>
+                            <div class="inline-flex items-center rounded-lg border border-sage bg-canvas">
+                                <button type="button" @click="decAddon(shot.id)" class="touch-manipulation px-2.5 py-1 font-semibold text-charcoal hover:text-forest">−</button>
+                                <span class="px-2 font-semibold tabular-nums" x-text="customAddons[shot.id] || 0"></span>
+                                <button type="button" @click="incAddon(shot.id)" class="touch-manipulation px-2.5 py-1 font-semibold text-charcoal hover:text-forest">+</button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Optional Ice -->
+            <div class="mt-3 border-t border-sage pt-3">
+                <label class="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-charcoal">
+                    <input type="checkbox" x-model="customIce" class="rounded border-sage text-forest focus:ring-pine">
+                    <span>Add Ice (+Ice)</span>
+                </label>
+            </div>
+
+            <div class="mt-4 flex justify-end gap-2 border-t border-sage pt-3">
+                <x-secondary-button @click="customizeModal = false">Cancel</x-secondary-button>
+                <button
+                    type="button"
+                    @click="confirmCustomize()"
+                    class="touch-manipulation rounded-lg bg-forest px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-pine"
+                >
+                    Add to Tab
+                </button>
+            </div>
         </div>
     </div>
 </div>

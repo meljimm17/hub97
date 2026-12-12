@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'served_at',
     'picked_up_at',
     'notes',
+    'customizations',
 ])]
 class OrderItem extends Model
 {
@@ -35,6 +36,7 @@ class OrderItem extends Model
             'prepared_at' => 'datetime',
             'served_at' => 'datetime',
             'picked_up_at' => 'datetime',
+            'customizations' => 'array',
         ];
     }
 

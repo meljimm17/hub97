@@ -12,8 +12,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'name',
     'price',
     'description',
+    'drink_temp',
     'image_path',
     'is_active',
+    'is_bucket_eligible',
     'is_archived',
     'sort_order',
 ])]
@@ -24,6 +26,7 @@ class MenuItem extends Model
         return [
             'price' => 'decimal:2',
             'is_active' => 'boolean',
+            'is_bucket_eligible' => 'boolean',
             'is_archived' => 'boolean',
             'sort_order' => 'integer',
         ];

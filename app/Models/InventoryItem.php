@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
-#[Fillable(['name', 'station', 'category_tags', 'unit', 'stock_qty', 'min_qty', 'unit_cost', 'expires_at', 'is_archived'])]
+#[Fillable(['name', 'station', 'item_type', 'category_tags', 'unit', 'stock_qty', 'min_qty', 'unit_cost', 'addon_price', 'addon_qty', 'expires_at', 'is_archived'])]
 class InventoryItem extends Model
 {
     protected function casts(): array
@@ -19,6 +19,8 @@ class InventoryItem extends Model
             'stock_qty' => 'decimal:3',
             'min_qty' => 'decimal:3',
             'unit_cost' => 'decimal:2',
+            'addon_price' => 'decimal:2',
+            'addon_qty' => 'decimal:3',
             'expires_at' => 'date',
             'is_archived' => 'boolean',
         ];
