@@ -103,6 +103,10 @@ new class extends Component
 
     public string $invStation = 'kitchen';
 
+    public string $invItemType = 'ingredient';
+
+    public string $invFilter = 'all';
+
     /** @var list<string> */
     public array $invCategoryTags = [];
 
@@ -529,6 +533,7 @@ new class extends Component
         $validated = $this->validate([
             'invName' => ['required', 'string', 'max:120', 'unique:inventory_items,name'],
             'invStation' => ['required', 'in:bar,kitchen'],
+            'invItemType' => ['required', 'in:ingredient,equipment,supply'],
             'invCategoryTags' => ['nullable', 'array'],
             'invUnit' => ['required', 'string', 'max:20'],
             'invStockQty' => ['required', 'numeric', 'min:0'],
@@ -537,16 +542,19 @@ new class extends Component
             'invExpiresAt' => ['nullable', 'date'],
         ]);
 
-        $cleanTags = array_values(array_unique(array_filter(
-            array_map('strval', $validated['invCategoryTags'] ?? []),
-            fn (string $tag): bool => trim($tag) !== '',
-        )));
+        $cleanTags = $validated['invItemType'] === 'ingredient'
+            ? array_values(array_unique(array_filter(
+                array_map('strval', $validated['invCategoryTags'] ?? []),
+                fn (string $tag): bool => trim($tag) !== '',
+            )))
+            : [];
 
         $item = DB::transaction(function () use ($validated, $cleanTags): InventoryItem {
             $qty = round((float) $validated['invStockQty'], 3);
             $item = InventoryItem::query()->create([
                 'name' => trim($validated['invName']),
                 'station' => Station::from($validated['invStation']),
+                'item_type' => $validated['invItemType'],
                 'category_tags' => $cleanTags !== [] ? $cleanTags : null,
                 'unit' => trim($validated['invUnit']),
                 'stock_qty' => $qty,
@@ -735,12 +743,29 @@ new class extends Component
             $recipeIngredients = $recipeIngredients->filter(fn (InventoryItem $inv) => $inv->belongsToMenuCategory($selectedCategory))->values();
         }
 
+        $invCounts = [
+            'all' => $inventoryItems->count(),
+            'kitchen_raw' => $inventoryItems->filter(fn (InventoryItem $i) => $i->station === Station::Kitchen && ($i->item_type ?? 'ingredient') === 'ingredient')->count(),
+            'bar_raw' => $inventoryItems->filter(fn (InventoryItem $i) => $i->station === Station::Bar && ($i->item_type ?? 'ingredient') === 'ingredient')->count(),
+            'billiards_equipment' => $inventoryItems->filter(fn (InventoryItem $i) => ($i->item_type ?? 'ingredient') === 'equipment')->count(),
+            'supplies' => $inventoryItems->filter(fn (InventoryItem $i) => ($i->item_type ?? 'ingredient') === 'supply')->count(),
+        ];
+
+        $inventoryItems = match ($this->invFilter) {
+            'kitchen_raw' => $inventoryItems->filter(fn (InventoryItem $i) => $i->station === Station::Kitchen && ($i->item_type ?? 'ingredient') === 'ingredient')->values(),
+            'bar_raw' => $inventoryItems->filter(fn (InventoryItem $i) => $i->station === Station::Bar && ($i->item_type ?? 'ingredient') === 'ingredient')->values(),
+            'billiards_equipment' => $inventoryItems->filter(fn (InventoryItem $i) => ($i->item_type ?? 'ingredient') === 'equipment')->values(),
+            'supplies' => $inventoryItems->filter(fn (InventoryItem $i) => ($i->item_type ?? 'ingredient') === 'supply')->values(),
+            default => $inventoryItems,
+        };
+
         return [
             'tables' => $tables,
             'categories' => $categories,
             'isAlcoholicMenuCategory' => $isAlcoholicMenuCategory,
             'menuItems' => $menuItems,
             'inventoryItems' => $inventoryItems,
+            'invCounts' => $invCounts,
             'recipeIngredients' => $recipeIngredients,
             'staffUsers' => $staffUsers,
         ];
@@ -1006,6 +1031,14 @@ new class extends Component
                         <x-text-input wire:model="invName" type="text" class="mt-1 block w-full text-xs" required />
                         <x-input-error :messages="$errors->get('invName')" class="mt-1" />
                     </div>
+                    <div>
+                        <x-input-label value="Inventory Category / Type" />
+                        <select wire:model.live="invItemType" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs">
+                            <option value="ingredient">Raw Ingredient / Drink Stock</option>
+                            <option value="equipment">Billiard Equipment (Cue, Ball, Sleeve, Shaper)</option>
+                            <option value="supply">Operational Supply (Tissue, etc.)</option>
+                        </select>
+                    </div>
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <x-input-label value="Station" />
@@ -1028,17 +1061,19 @@ new class extends Component
                             </select>
                         </div>
                     </div>
-                    <div>
-                        <x-input-label value="Ingredient Categories (Select one or more)" />
-                        <div class="mt-1.5 flex flex-wrap gap-2 rounded-lg border border-sage bg-white p-2.5">
-                            @foreach ($categories->filter(fn ($c) => $c->station->value === $invStation) as $catOpt)
-                                <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
-                                    <input type="checkbox" wire:model="invCategoryTags" value="{{ $catOpt->name }}" class="rounded border-sage text-forest focus:ring-pine">
-                                    <span>{{ $catOpt->name }}</span>
-                                </label>
-                            @endforeach
+                    @if ($invItemType === 'ingredient')
+                        <div>
+                            <x-input-label value="Ingredient Categories (Select one or more)" />
+                            <div class="mt-1.5 flex flex-wrap gap-2 rounded-lg border border-sage bg-white p-2.5">
+                                @foreach ($categories->filter(fn ($c) => $c->station->value === $invStation) as $catOpt)
+                                    <label class="inline-flex cursor-pointer items-center gap-1.5 text-xs text-charcoal">
+                                        <input type="checkbox" wire:model="invCategoryTags" value="{{ $catOpt->name }}" class="rounded border-sage text-forest focus:ring-pine">
+                                        <span>{{ $catOpt->name }}</span>
+                                    </label>
+                                @endforeach
+                            </div>
                         </div>
-                    </div>
+                    @endif
                     <div class="grid grid-cols-3 gap-2">
                         <div>
                             <x-input-label value="Initial Qty" />
@@ -1061,13 +1096,36 @@ new class extends Component
                 </form>
             </div>
 
-            <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm lg:col-span-8">
+            <div class="space-y-3 lg:col-span-8">
+                <div class="flex flex-wrap gap-1.5">
+                    @foreach ([
+                        'all' => 'All Items',
+                        'kitchen_raw' => 'Kitchen · Raw Ingredients',
+                        'bar_raw' => 'Bar & Café · Raw Ingredients',
+                        'billiards_equipment' => 'Billiard Equipment',
+                        'supplies' => 'Operational Supplies',
+                    ] as $fKey => $fLabel)
+                        <button
+                            type="button"
+                            wire:click="$set('invFilter', '{{ $fKey }}')"
+                            @class([
+                                'rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                                'bg-forest text-white shadow-sm' => $invFilter === $fKey,
+                                'border border-sage bg-white text-charcoal/80 hover:border-pine' => $invFilter !== $fKey,
+                            ])
+                        >
+                            {{ $fLabel }} ({{ $invCounts[$fKey] ?? 0 }})
+                        </button>
+                    @endforeach
+                </div>
+
+                <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-sage text-xs">
                         <thead class="bg-surface/80">
                             <tr>
                                 <th class="px-4 py-3 text-left font-semibold">Item &amp; Status</th>
-                                <th class="px-3 py-3 text-left font-semibold">Station</th>
+                                <th class="px-3 py-3 text-left font-semibold">Category / Station</th>
                                 <th class="px-3 py-3 text-right font-semibold">On Hand</th>
                                 <th class="px-3 py-3 text-left font-semibold">Expiry Date</th>
                                 <th class="px-4 py-3 text-right font-semibold">Adjust &amp; Archive</th>
@@ -1083,7 +1141,18 @@ new class extends Component
                                             {{ $meta['label'] }}
                                         </span>
                                     </td>
-                                    <td class="px-3 py-2.5">{{ $inv->station->label() }}</td>
+                                    @php
+                                        $typeLabel = match ($inv->item_type ?? 'ingredient') {
+                                            'equipment' => 'Billiard Equipment',
+                                            'supply' => 'Operational Supply',
+                                            default => $inv->station->label().' · Raw Ingredient',
+                                        };
+                                    @endphp
+                                    <td class="px-3 py-2.5">
+                                        <span class="inline-block rounded border border-sage bg-surface px-2 py-0.5 text-[11px] font-medium text-charcoal">
+                                            {{ $typeLabel }}
+                                        </span>
+                                    </td>
                                     <td class="px-3 py-2.5 text-right font-semibold tabular-nums">{{ $inv->formattedQty() }} {{ $inv->unit }}</td>
                                     <td class="px-3 py-2.5">
                                         @if (! $inv->is_archived)
@@ -1136,6 +1205,7 @@ new class extends Component
                             @endforelse
                         </tbody>
                     </table>
+                </div>
                 </div>
             </div>
         </div>
