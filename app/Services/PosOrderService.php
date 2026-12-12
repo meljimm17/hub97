@@ -123,7 +123,7 @@ class PosOrderService
 
             // Aggregate total required stock per inventory_item_id across all items & add-ons in the round
             $requiredByIngredient = [];
-            $bucketEligibleQty = 0;
+            $bucketDiscountsPool = [];
             foreach ($cleanLines as $line) {
                 /** @var MenuItem|null $menuItem */
                 $menuItem = $menuItems->get($line['menu_item_id']);
@@ -132,7 +132,10 @@ class PosOrderService
                 }
 
                 if ($menuItem->is_bucket_eligible) {
-                    $bucketEligibleQty += $line['quantity'];
+                    $unitDiscount = max(0.0, (float) ($menuItem->bucket_discount ?? 0));
+                    for ($i = 0; $i < $line['quantity']; $i++) {
+                        $bucketDiscountsPool[] = $unitDiscount;
+                    }
                 }
 
                 $removedIds = array_map('intval', $line['customizations']['removed'] ?? []);
@@ -182,15 +185,21 @@ class PosOrderService
 
             $nextRound = ((int) $lockedTab->orders()->max('round_no')) + 1;
 
+            $bucketCount = intdiv(count($bucketDiscountsPool), 6);
+            $totalBucketDiscount = 0.0;
+            for ($g = 0; $g < $bucketCount; $g++) {
+                $group = array_slice($bucketDiscountsPool, $g * 6, 6);
+                $totalBucketDiscount = round($totalBucketDiscount + min($group), 2);
+            }
+
             $order = $lockedTab->orders()->create([
                 'round_no' => $nextRound,
+                'bucket_count' => $bucketCount,
+                'bucket_discount' => $totalBucketDiscount,
                 'status' => OrderStatus::Confirmed,
                 'confirmed_at' => $now,
                 'confirmed_by' => $staff->id,
             ]);
-
-            $bucketCount = intdiv($bucketEligibleQty, 6);
-            $bucketDiscountRemaining = $bucketCount * 20.0;
 
             foreach ($cleanLines as $line) {
                 /** @var MenuItem $menuItem */
@@ -234,13 +243,6 @@ class PosOrderService
 
                 $unitPrice = round($basePrice + $addonExtra, 2);
                 $lineTotal = round($unitPrice * $line['quantity'], 2);
-
-                if ($menuItem->is_bucket_eligible && $bucketDiscountRemaining > 0) {
-                    $apply = min($bucketDiscountRemaining, $lineTotal);
-                    $lineTotal = round($lineTotal - $apply, 2);
-                    $bucketDiscountRemaining = round($bucketDiscountRemaining - $apply, 2);
-                    $customSummary[] = 'Bucket −₱'.number_format($apply, 0);
-                }
 
                 $combinedNotes = trim(implode(' · ', array_filter([
                     $line['notes'],

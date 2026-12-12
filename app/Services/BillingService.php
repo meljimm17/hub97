@@ -87,8 +87,20 @@ class BillingService
                     'amount' => (float) $item->line_total,
                 ];
             }
+            $bucketDisc = round((float) ($order->bucket_discount ?? 0), 2);
+            if ($bucketDisc > 0) {
+                $bucketCount = max(1, (int) ($order->bucket_count ?? 1));
+                $fnbSubtotal -= $bucketDisc;
+                $roundSum -= $bucketDisc;
+                $fnbLines[] = [
+                    'description' => "[R{$order->round_no}] Bucket (6 pcs) — Bucket Discount",
+                    'quantity' => $bucketCount,
+                    'unit_price' => round(-$bucketDisc / $bucketCount, 2),
+                    'amount' => -$bucketDisc,
+                ];
+            }
             if ($order->is_paid) {
-                $paidRoundsTotal += $roundSum;
+                $paidRoundsTotal += max(0.0, round($roundSum, 2));
             }
         }
 

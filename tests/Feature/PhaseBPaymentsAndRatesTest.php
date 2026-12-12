@@ -266,4 +266,69 @@ class PhaseBPaymentsAndRatesTest extends TestCase
 
         $this->assertSame(ReservationStatus::Confirmed, $reservation->fresh()->status);
     }
+
+    public function test_fixed_six_drink_bucket_discount_rules_receipts_and_inventory(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $posService = app(PosOrderService::class);
+        $billingService = app(BillingService::class);
+
+        $sml = MenuItem::query()->where('name', 'San Miguel Light')->firstOrFail(); // ₱95, disc ₱20
+        $redHorse = MenuItem::query()->where('name', 'Red Horse Stallion')->firstOrFail(); // ₱95, disc ₱20
+        $pale = MenuItem::query()->where('name', 'San Miguel Pale Pilsen')->firstOrFail(); // ₱90, disc ₱15
+
+        $smlBottle = $sml->menuIngredients()->firstOrFail()->inventoryItem;
+        $stockBefore = (float) $smlBottle->stock_qty;
+
+        // 1) 1-5 drinks -> ₱0.00 discount
+        $tab1 = $posService->openCounterTab('Five Bottles', $cashier);
+        $o5 = $posService->confirmRound($tab1, [['menu_item_id' => $sml->id, 'quantity' => 5]], $cashier);
+        $this->assertSame(0, $o5->bucket_count);
+        $this->assertSame('0.00', $o5->bucket_discount);
+        $this->assertSame(475.00, $o5->subtotal());
+
+        // 2) Exact 6 × ₱95 (mixed 4 + 2) -> ₱20.00 discount, net ₱550.00, all 6 bottles deducted
+        $tab2 = $posService->openCounterTab('Six 95s', $cashier);
+        $o6 = $posService->confirmRound($tab2, [
+            ['menu_item_id' => $sml->id, 'quantity' => 4],
+            ['menu_item_id' => $redHorse->id, 'quantity' => 2],
+        ], $cashier);
+        $this->assertSame(1, $o6->bucket_count);
+        $this->assertSame('20.00', $o6->bucket_discount);
+        $this->assertSame(550.00, $o6->subtotal());
+        $this->assertEqualsWithDelta($stockBefore - 5 - 4, (float) $smlBottle->fresh()->stock_qty, 0.001);
+
+        // Receipt prints regular lines + Bucket Discount line + net ₱550.00
+        $receipt = $billingService->checkout($tab2->fresh(), PaymentMethod::Cash, 550.00, null, $cashier);
+        $this->assertSame('550.00', $receipt->fnb_subtotal);
+        $this->assertSame('550.00', $receipt->total_due);
+        $this->get(route('cashier.receipts.show', $receipt))
+            ->assertOk()
+            ->assertSee('Bucket (6 pcs) — Bucket Discount')
+            ->assertSee('−₱20.00');
+
+        // 3) 8 × ₱95 -> only 1 bucket (₱20.00), remaining 2 at regular ₱95 = ₱740.00
+        $tab3 = $posService->openCounterTab('Eight 95s', $cashier);
+        $o8 = $posService->confirmRound($tab3, [['menu_item_id' => $redHorse->id, 'quantity' => 8]], $cashier);
+        $this->assertSame(1, $o8->bucket_count);
+        $this->assertSame('20.00', $o8->bucket_discount);
+        $this->assertSame(740.00, $o8->subtotal());
+
+        // 4) Mixed 3 × ₱95 (disc 20) + 3 × ₱90 (disc 15) -> lowest bucket_discount = ₱15.00, net ₱540.00
+        $tab4 = $posService->openCounterTab('Mixed Bucket', $cashier);
+        $oMix = $posService->confirmRound($tab4, [
+            ['menu_item_id' => $sml->id, 'quantity' => 3],
+            ['menu_item_id' => $pale->id, 'quantity' => 3],
+        ], $cashier);
+        $this->assertSame(1, $oMix->bucket_count);
+        $this->assertSame('15.00', $oMix->bucket_discount);
+        $this->assertSame(540.00, $oMix->subtotal());
+
+        // 5) Voiding restores all 3 + 3 bottles
+        $smlStockBeforeVoid = (float) $smlBottle->fresh()->stock_qty;
+        $posService->voidOrder($oMix, $cashier, 'Customer cancelled');
+        $this->assertEqualsWithDelta($smlStockBeforeVoid + 3, (float) $smlBottle->fresh()->stock_qty, 0.001);
+    }
 }

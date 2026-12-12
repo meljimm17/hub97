@@ -647,6 +647,7 @@ new class extends Component
                 'station' => $mi->category?->station->value ?? 'kitchen',
                 'temp' => $mi->drink_temp,
                 'bucketEligible' => (bool) $mi->is_bucket_eligible,
+                'bucketDiscount' => (float) ($mi->bucket_discount ?? 0),
                 'ingredients' => $mi->menuIngredients->map(fn ($r) => [
                     'id' => $r->inventory_item_id,
                     'name' => $r->inventoryItem?->name ?? 'Ingredient',
@@ -978,6 +979,7 @@ new class extends Component
                     qty: qty,
                     summary: '',
                     bucketEligible: !!this.catalog[id].bucketEligible,
+                    bucketDiscount: Number(this.catalog[id].bucketDiscount || 0),
                     total: Math.round(this.catalog[id].price * qty * 100) / 100,
                     customizations: null,
                 }));
@@ -996,15 +998,33 @@ new class extends Component
 
             return [...std, ...cust];
         },
+        bucketUnits() {
+            const units = [];
+            for (const l of this.draftLines()) {
+                if (!l.bucketEligible) continue;
+                const disc = Math.max(0, Number(l.bucketDiscount || 0));
+                for (let i = 0; i < l.qty; i++) {
+                    units.push(disc);
+                }
+            }
+            return units;
+        },
         bucketCount() {
-            const eligibleQty = this.draftLines()
-                .filter(l => l.bucketEligible)
-                .reduce((sum, l) => sum + l.qty, 0);
-            return Math.floor(eligibleQty / 6);
+            return Math.floor(this.bucketUnits().length / 6);
+        },
+        bucketDiscountAmount() {
+            const units = this.bucketUnits();
+            const count = Math.floor(units.length / 6);
+            let total = 0;
+            for (let g = 0; g < count; g++) {
+                const slice = units.slice(g * 6, g * 6 + 6);
+                total += Math.min(...slice);
+            }
+            return Math.round(total * 100) / 100;
         },
         draftSubtotal() {
             const raw = this.draftLines().reduce((sum, l) => sum + l.total, 0);
-            return Math.max(0, Math.round((raw - (this.bucketCount() * 20)) * 100) / 100);
+            return Math.max(0, Math.round((raw - this.bucketDiscountAmount()) * 100) / 100);
         },
         draftPayload() {
             return this.draftLines().map(l => ({
@@ -1792,8 +1812,8 @@ new class extends Component
                                 </div>
 
                                 <div x-cloak x-show="bucketCount() > 0" class="mt-2.5 flex items-center justify-between rounded-lg border border-lime bg-lime/15 px-3 py-1.5 text-xs font-semibold text-forest">
-                                    <span x-text="bucketCount() + ' Bucket(s) Applied (6 drinks/bucket)'"></span>
-                                    <span class="tabular-nums" x-text="'−' + formatPeso(bucketCount() * 20)"></span>
+                                    <span x-text="'Bucket (6 pcs) × ' + bucketCount() + ' · Bucket Discount'"></span>
+                                    <span class="tabular-nums" x-text="'−' + formatPeso(bucketDiscountAmount())"></span>
                                 </div>
 
                                 <div class="mt-3 flex items-center justify-between border-t border-sage pt-3">
@@ -1879,6 +1899,13 @@ new class extends Component
                                                     </li>
                                                 @endforeach
                                             </ul>
+
+                                            @if ((float) ($order->bucket_discount ?? 0) > 0)
+                                                <div class="mt-1.5 flex items-center justify-between rounded border border-lime bg-lime/15 px-2 py-1 text-[11px] font-semibold tabular-nums text-forest">
+                                                    <span>Bucket (6 pcs) × {{ max(1, (int) $order->bucket_count) }} · Bucket Discount</span>
+                                                    <span>−₱{{ number_format((float) $order->bucket_discount, 2) }}</span>
+                                                </div>
+                                            @endif
 
                                             @if ($order->status === OrderStatus::Void && $order->void_reason)
                                                 <div class="mt-1 text-[11px] text-red-700">Reason: {{ $order->void_reason }}</div>

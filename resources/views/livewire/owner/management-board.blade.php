@@ -93,6 +93,8 @@ new class extends Component
 
     public bool $menuIsBucketEligible = false;
 
+    public string $menuBucketDiscount = '0.00';
+
     /** @var list<array{inventory_item_id: int|string, quantity: string}> */
     public array $recipeRows = [];
 
@@ -342,16 +344,15 @@ new class extends Component
         $this->menuName = $item->name;
         $this->menuPrice = (string) $item->price;
         $this->menuDescription = (string) ($item->description ?? '');
+        $this->menuDrinkTemp = (string) ($item->drink_temp ?? '');
         $this->menuIsActive = $item->is_active;
+        $this->menuIsBucketEligible = (bool) $item->is_bucket_eligible;
+        $this->menuBucketDiscount = number_format((float) ($item->bucket_discount ?? 0), 2, '.', '');
 
         $this->recipeRows = $item->menuIngredients->map(fn (MenuIngredient $mi) => [
             'inventory_item_id' => $mi->inventory_item_id,
             'quantity' => (string) $mi->quantity,
         ])->values()->all();
-
-        if ($this->recipeRows === []) {
-            $this->addRecipeRow();
-        }
     }
 
     public function resetMenuForm(): void
@@ -363,6 +364,7 @@ new class extends Component
         $this->menuDrinkTemp = '';
         $this->menuIsActive = true;
         $this->menuIsBucketEligible = false;
+        $this->menuBucketDiscount = '0.00';
         $this->recipeRows = [];
     }
 
@@ -446,6 +448,7 @@ new class extends Component
             'menuName' => ['required', 'string', 'max:120'],
             'menuPrice' => ['required', 'numeric', 'min:1'],
             'menuDescription' => ['nullable', 'string', 'max:255'],
+            'menuBucketDiscount' => $this->menuIsBucketEligible ? ['required', 'numeric', 'min:0'] : ['nullable', 'numeric', 'min:0'],
         ]);
 
         $cleanRecipes = [];
@@ -470,6 +473,7 @@ new class extends Component
                     'drink_temp' => $this->menuDrinkTemp !== '' ? $this->menuDrinkTemp : null,
                     'is_active' => $this->menuIsActive,
                     'is_bucket_eligible' => $this->menuIsBucketEligible,
+                    'bucket_discount' => $this->menuIsBucketEligible ? round((float) ($this->menuBucketDiscount ?: 0), 2) : 0.00,
                 ]);
             } else {
                 $item = MenuItem::query()->create([
@@ -480,6 +484,7 @@ new class extends Component
                     'drink_temp' => $this->menuDrinkTemp !== '' ? $this->menuDrinkTemp : null,
                     'is_active' => $this->menuIsActive,
                     'is_bucket_eligible' => $this->menuIsBucketEligible,
+                    'bucket_discount' => $this->menuIsBucketEligible ? round((float) ($this->menuBucketDiscount ?: 0), 2) : 0.00,
                     'sort_order' => ((int) MenuItem::query()->where('menu_category_id', (int) $validated['menuCategoryId'])->max('sort_order')) + 1,
                 ]);
             }
@@ -870,11 +875,19 @@ new class extends Component
                                 <span>Active on Menu</span>
                             </label>
                             <label class="inline-flex items-center gap-2 text-xs text-charcoal">
-                                <input type="checkbox" wire:model="menuIsBucketEligible" class="rounded border-sage text-forest focus:ring-pine">
-                                <span>Bucket-Eligible (6 = −₱20)</span>
+                                <input type="checkbox" wire:model.live="menuIsBucketEligible" class="rounded border-sage text-forest focus:ring-pine">
+                                <span>Bucket Eligible (6 pcs)</span>
                             </label>
                         </div>
                     </div>
+
+                    @if ($menuIsBucketEligible)
+                        <div>
+                            <x-input-label value="Bucket Discount (₱ per 6 drinks)" />
+                            <x-text-input wire:model="menuBucketDiscount" type="number" step="0.01" min="0" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 20.00 or 15.00" />
+                            <x-input-error :messages="$errors->get('menuBucketDiscount')" class="mt-1" />
+                        </div>
+                    @endif
 
                     @if ($isAlcoholicMenuCategory)
                         <div class="rounded-lg border border-sage bg-canvas/70 px-3 py-2 text-[11px] text-charcoal/70">

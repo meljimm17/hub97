@@ -242,11 +242,11 @@ class MenuAndInventorySeeder extends Seeder
                     'sort_order' => 10,
                     'items' => [
                         ['name' => 'Mojito Pitcher', 'price' => 390.00, 'drink_temp' => 'cold', 'description' => '1.5L sharing pitcher of white rum, lime, and mint.', 'recipe' => ['White Rum & Citrus Mix' => 300.000]],
-                        ['name' => 'San Miguel Pale Pilsen', 'price' => 90.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml Pale Pilsen can.', 'recipe' => ['San Miguel Pale Pilsen Can' => 1.000]],
-                        ['name' => 'San Miguel Light', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml San Miguel Light bottle.', 'recipe' => ['San Miguel Light Bottle' => 1.000]],
-                        ['name' => 'Red Horse Stallion', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml Red Horse Stallion bottle.', 'recipe' => ['Red Horse Stallion Bottle' => 1.000]],
-                        ['name' => 'San Mig Flavored Apple', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Chilled 330ml San Mig Apple flavored beer.', 'recipe' => ['San Mig Flavored Apple Bottle' => 1.000]],
-                        ['name' => 'Heineken Premium Can', 'price' => 135.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'description' => 'Imported chilled Heineken Silver can.', 'recipe' => ['Heineken Silver Premium Can' => 1.000]],
+                        ['name' => 'San Miguel Pale Pilsen', 'price' => 90.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'bucket_discount' => 15.00, 'description' => 'Chilled 330ml Pale Pilsen can.', 'recipe' => ['San Miguel Pale Pilsen Can' => 1.000]],
+                        ['name' => 'San Miguel Light', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'bucket_discount' => 20.00, 'description' => 'Chilled 330ml San Miguel Light bottle.', 'recipe' => ['San Miguel Light Bottle' => 1.000]],
+                        ['name' => 'Red Horse Stallion', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'bucket_discount' => 20.00, 'description' => 'Chilled 330ml Red Horse Stallion bottle.', 'recipe' => ['Red Horse Stallion Bottle' => 1.000]],
+                        ['name' => 'San Mig Flavored Apple', 'price' => 95.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'bucket_discount' => 20.00, 'description' => 'Chilled 330ml San Mig Apple flavored beer.', 'recipe' => ['San Mig Flavored Apple Bottle' => 1.000]],
+                        ['name' => 'Heineken Premium Can', 'price' => 135.00, 'drink_temp' => 'cold', 'is_bucket_eligible' => true, 'bucket_discount' => 20.00, 'description' => 'Imported chilled Heineken Silver can.', 'recipe' => ['Heineken Silver Premium Can' => 1.000]],
                         ['name' => 'Classic Margarita', 'price' => 195.00, 'drink_temp' => 'cold', 'description' => 'Tequila, lime citrus, and salt rim cocktail.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000, 'White Rum & Citrus Mix' => 45.000]],
                         ['name' => 'Tequila Shot', 'price' => 130.00, 'drink_temp' => 'cold', 'description' => '45ml chilled Jose Cuervo Gold shot with lime.', 'recipe' => ['Jose Cuervo Gold Tequila' => 45.000]],
                         ['name' => 'Alfonso Light Bottle', 'price' => 750.00, 'description' => 'Full 1L bottle of Alfonso I Light brandy for the table.', 'recipe' => ['Alfonso I Light Brandy Bottle' => 1.000]],
@@ -302,6 +302,7 @@ class MenuAndInventorySeeder extends Seeder
                             'drink_temp' => $itemData['drink_temp'] ?? null,
                             'is_active' => true,
                             'is_bucket_eligible' => $itemData['is_bucket_eligible'] ?? false,
+                            'bucket_discount' => $itemData['bucket_discount'] ?? 0.00,
                             'sort_order' => $idx + 1,
                         ]
                     );

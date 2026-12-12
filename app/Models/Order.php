@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable([
     'tab_id',
     'round_no',
+    'bucket_count',
+    'bucket_discount',
     'status',
     'is_paid',
     'paid_at',
@@ -27,6 +29,8 @@ class Order extends Model
     {
         return [
             'round_no' => 'integer',
+            'bucket_count' => 'integer',
+            'bucket_discount' => 'decimal:2',
             'status' => OrderStatus::class,
             'is_paid' => 'boolean',
             'paid_at' => 'datetime',
@@ -59,6 +63,6 @@ class Order extends Model
     {
         $items = $this->relationLoaded('items') ? $this->items : $this->items()->get();
 
-        return round((float) $items->sum('line_total'), 2);
+        return max(0.0, round((float) $items->sum('line_total') - (float) ($this->bucket_discount ?? 0), 2));
     }
 }

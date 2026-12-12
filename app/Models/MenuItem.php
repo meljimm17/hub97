@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'image_path',
     'is_active',
     'is_bucket_eligible',
+    'bucket_discount',
     'is_archived',
     'sort_order',
 ])]
@@ -27,6 +28,7 @@ class MenuItem extends Model
             'price' => 'decimal:2',
             'is_active' => 'boolean',
             'is_bucket_eligible' => 'boolean',
+            'bucket_discount' => 'decimal:2',
             'is_archived' => 'boolean',
             'sort_order' => 'integer',
         ];
