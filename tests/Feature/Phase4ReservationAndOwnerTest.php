@@ -206,7 +206,7 @@ class Phase4ReservationAndOwnerTest extends TestCase
         $owner = User::factory()->owner()->create();
         $this->actingAs($owner);
 
-        $pulutanCat = MenuCategory::query()->where('name', 'Pulutan & Rice Meals')->firstOrFail();
+        $pulutanCat = MenuCategory::query()->where('name', 'Pulutan')->firstOrFail();
         $beef = InventoryItem::query()->where('name', 'Beef Chuck / Brisket')->firstOrFail();
         $egg = InventoryItem::query()->where('name', 'Fresh Egg')->firstOrFail();
 

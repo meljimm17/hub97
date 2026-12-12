@@ -45,7 +45,7 @@ class CashierPhase2Test extends TestCase
     public function test_seeded_tables_and_all_eight_hub97_categories_exist(): void
     {
         $this->assertSame(5, BilliardTable::query()->count());
-        $this->assertSame(9, MenuCategory::query()->count());
+        $this->assertSame(12, MenuCategory::query()->count());
         $this->assertGreaterThanOrEqual(20, MenuItem::query()->count());
 
         $sanMiguel = MenuItem::query()->where('name', 'San Miguel Pale Pilsen')->firstOrFail();
@@ -286,10 +286,10 @@ class CashierPhase2Test extends TestCase
         );
 
         $this->assertSame('250.00', $receipt->table_subtotal);
-        $this->assertSame('820.00', $receipt->fnb_subtotal);
+        $this->assertSame('760.00', $receipt->fnb_subtotal);
         $this->assertSame('250.00', $receipt->prepayment_deduction);
-        $this->assertSame('820.00', $receipt->total_due);
-        $this->assertSame('180.00', $receipt->change_due);
+        $this->assertSame('760.00', $receipt->total_due);
+        $this->assertSame('240.00', $receipt->change_due);
         $this->assertSame(TabStatus::Closed, $session->tab->fresh()->status);
         $this->assertSame(SessionStatus::Billed, $session->fresh()->status);
         $this->assertSame(ReservationStatus::Completed, $reservation->fresh()->status);
