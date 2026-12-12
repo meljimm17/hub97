@@ -446,10 +446,10 @@ new class extends Component
             <h3 class="text-base font-semibold text-forest">Add New Raw Kitchen Ingredient</h3>
             <p class="mt-1 text-xs text-charcoal/60">Use base units like <strong>pcs</strong> (e.g. Chicken Wings, Fresh Egg) or <strong>kg</strong> (e.g. Beef Chuck — 100g = 0.100 kg).</p>
 
-            <form @submit.prevent="$wire.createRawIngredient(newIngName, newIngUnit, parseFloat(newIngQty || 0), parseFloat(newIngMin || 0), newIngCost, newIngCategories)" class="mt-4 space-y-3.5">
+            <form novalidate @submit.prevent="$wire.createRawIngredient(newIngName, newIngUnit, parseFloat(newIngQty || 0), parseFloat(newIngMin || 0), newIngCost, newIngCategories)" class="mt-4 space-y-3.5">
                 <div>
                     <x-input-label value="Raw Ingredient Name" />
-                    <x-text-input x-model="newIngName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Beef Brisket / Chicken Wings" required />
+                    <x-text-input x-model="newIngName" name="name" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Beef Brisket / Chicken Wings" />
                     <x-input-error :messages="$errors->get('name')" class="mt-1" />
                 </div>
 
@@ -479,14 +479,14 @@ new class extends Component
                     </div>
                     <div>
                         <x-input-label value="Initial Qty Received" />
-                        <x-text-input x-model="newIngQty" type="number" step="0.001" min="0" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 100 or 5.000" required />
+                        <x-text-input x-model="newIngQty" name="qty" type="number" step="0.001" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 100 or 5.000" />
                     </div>
                 </div>
 
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <x-input-label value="Low-Stock Alert Min" />
-                        <x-text-input x-model="newIngMin" type="number" step="0.001" min="0" class="mt-1 block w-full text-sm tabular-nums" required />
+                        <x-text-input x-model="newIngMin" name="min" type="number" step="0.001" class="mt-1 block w-full text-sm tabular-nums" />
                     </div>
                     <div>
                         <x-input-label value="Unit Cost (₱, optional)" />

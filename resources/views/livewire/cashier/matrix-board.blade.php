@@ -567,18 +567,19 @@ new class extends Component
                     </div>
 
                     <form
+                        novalidate
                         @submit.prevent="$wire.submitWalkInReservation(pickedList().map(x => ({ billiard_table_id: x.billiard_table_id, shift_date: x.shift_date, slot_hour: x.slot_hour })), guestName, guestMobile, guestNotes)"
                         class="mt-3 space-y-3"
                     >
                         <div>
                             <x-input-label value="Customer Full Name" />
-                            <x-text-input x-model="guestName" type="text" class="mt-1 block w-full text-xs" required />
+                            <x-text-input x-model="guestName" name="resCustomerName" type="text" class="mt-1 block w-full text-xs" />
                             <x-input-error :messages="$errors->get('resCustomerName')" class="mt-1" />
                         </div>
 
                         <div>
                             <x-input-label value="Mobile Number (PH)" />
-                            <x-text-input x-model="guestMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" required />
+                            <x-text-input x-model="guestMobile" name="resCustomerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" />
                             <x-input-error :messages="$errors->get('resCustomerMobile')" class="mt-1" />
                         </div>
 
@@ -669,16 +670,17 @@ new class extends Component
                     </div>
                 @endif
 
-                <form wire:submit="addToWaitingList" class="mt-4 space-y-2.5 border-t border-sage pt-4">
+                <form wire:submit="addToWaitingList" novalidate class="mt-4 space-y-2.5 border-t border-sage pt-4">
                     <div class="text-xs font-semibold uppercase tracking-wide text-charcoal/70">Add Party to Queue</div>
 
                     <div class="grid grid-cols-3 gap-2">
                         <div class="col-span-2">
-                            <x-text-input wire:model="waitCustomerName" type="text" placeholder="Guest name" class="block w-full text-xs" required />
+                            <x-text-input wire:model="waitCustomerName" type="text" placeholder="Guest name" class="block w-full text-xs" />
                             <x-input-error :messages="$errors->get('waitCustomerName')" class="mt-1" />
                         </div>
                         <div>
-                            <x-text-input wire:model="waitPartySize" type="number" min="1" max="20" placeholder="Pax" class="block w-full text-xs tabular-nums" required />
+                            <x-text-input wire:model="waitPartySize" type="number" placeholder="Pax" class="block w-full text-xs tabular-nums" />
+                            <x-input-error :messages="$errors->get('waitPartySize')" class="mt-1" />
                         </div>
                     </div>
 

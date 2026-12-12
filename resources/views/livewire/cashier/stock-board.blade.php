@@ -600,10 +600,10 @@ new class extends Component
                 <button type="button" @click="ingModal = false" class="text-sm text-charcoal/50 hover:text-charcoal">✕</button>
             </div>
 
-            <form wire:submit="createBarIngredient" class="mt-4 space-y-3">
+            <form wire:submit="createBarIngredient" novalidate class="mt-4 space-y-3">
                 <div>
                     <x-input-label value="Ingredient Name" />
-                    <x-text-input wire:model="newIngName" type="text" placeholder="e.g. Vanilla Syrup, Oat Milk, Matcha Powder" class="mt-1 block w-full text-xs" required />
+                    <x-text-input wire:model="newIngName" type="text" placeholder="e.g. Vanilla Syrup, Oat Milk, Matcha Powder" class="mt-1 block w-full text-xs" />
                     <x-input-error :messages="$errors->get('newIngName')" class="mt-1" />
                 </div>
 
@@ -642,14 +642,16 @@ new class extends Component
                     </div>
                     <div>
                         <x-input-label value="Initial Stock Qty" />
-                        <x-text-input wire:model="newIngQty" type="number" step="0.001" min="0" class="mt-1 block w-full text-xs tabular-nums" required />
+                        <x-text-input wire:model="newIngQty" type="number" step="0.001" class="mt-1 block w-full text-xs tabular-nums" />
+                        <x-input-error :messages="$errors->get('newIngQty')" class="mt-1" />
                     </div>
                 </div>
 
                 <div class="grid grid-cols-3 gap-2">
                     <div>
                         <x-input-label value="Min Alert" />
-                        <x-text-input wire:model="newIngMin" type="number" step="0.001" min="0" class="mt-1 block w-full text-xs tabular-nums" required />
+                        <x-text-input wire:model="newIngMin" type="number" step="0.001" class="mt-1 block w-full text-xs tabular-nums" />
+                        <x-input-error :messages="$errors->get('newIngMin')" class="mt-1" />
                     </div>
                     <div>
                         <x-input-label value="Cost (₱)" />

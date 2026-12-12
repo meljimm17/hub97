@@ -613,7 +613,9 @@ new class extends Component
     {
         $delta = round((float) ($this->adjustQty[$inventoryItemId] ?? 0), 3);
         if (abs($delta) < 1e-6) {
-            return;
+            throw ValidationException::withMessages([
+                "adjustQty.{$inventoryItemId}" => 'Enter a non-zero adjustment qty.',
+            ]);
         }
 
         $item = DB::transaction(function () use ($inventoryItemId, $delta): InventoryItem {
@@ -896,7 +898,7 @@ new class extends Component
                 </div>
                 <p class="mt-0.5 text-xs text-charcoal/60">Link raw ingredients (e.g. 0.100 kg Beef Chuck + 1 pcs Fresh Egg) for automatic Sold-Out detection.</p>
 
-                <form wire:submit="saveMenuItem" class="mt-4 space-y-3.5">
+                <form wire:submit="saveMenuItem" novalidate class="mt-4 space-y-3.5">
                     <div>
                         <x-input-label value="Category" />
                         <select wire:model.live="menuCategoryId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
@@ -909,12 +911,13 @@ new class extends Component
                     <div class="grid grid-cols-3 gap-2">
                         <div class="col-span-2">
                             <x-input-label value="Dish / Drink Name" />
-                            <x-text-input wire:model="menuName" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Beef Sisig" required />
+                            <x-text-input wire:model="menuName" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Beef Sisig" />
                             <x-input-error :messages="$errors->get('menuName')" class="mt-1" />
                         </div>
                         <div>
                             <x-input-label value="Price (₱)" />
-                            <x-text-input wire:model="menuPrice" type="number" step="0.01" min="1" class="mt-1 block w-full text-xs tabular-nums" required />
+                            <x-text-input wire:model="menuPrice" type="number" step="0.01" class="mt-1 block w-full text-xs tabular-nums" />
+                            <x-input-error :messages="$errors->get('menuPrice')" class="mt-1" />
                         </div>
                     </div>
 
@@ -1128,10 +1131,10 @@ new class extends Component
         <div class="mt-6 grid items-start gap-6 lg:grid-cols-12">
             <div class="rounded-lg border border-sage bg-surface p-5 lg:col-span-4">
                 <h2 class="text-base font-semibold text-forest">Add Inventory Item</h2>
-                <form wire:submit="createInventoryItem" class="mt-4 space-y-3">
+                <form wire:submit="createInventoryItem" novalidate class="mt-4 space-y-3">
                     <div>
                         <x-input-label value="Item Name" />
-                        <x-text-input wire:model="invName" type="text" class="mt-1 block w-full text-xs" required />
+                        <x-text-input wire:model="invName" type="text" class="mt-1 block w-full text-xs" />
                         <x-input-error :messages="$errors->get('invName')" class="mt-1" />
                     </div>
                     <div>
@@ -1180,15 +1183,18 @@ new class extends Component
                     <div class="grid grid-cols-3 gap-2">
                         <div>
                             <x-input-label value="Initial Qty" />
-                            <x-text-input wire:model="invStockQty" type="number" step="0.001" min="0" class="mt-1 block w-full text-xs tabular-nums" required />
+                            <x-text-input wire:model="invStockQty" type="number" step="0.001" class="mt-1 block w-full text-xs tabular-nums" />
+                            <x-input-error :messages="$errors->get('invStockQty')" class="mt-1" />
                         </div>
                         <div>
                             <x-input-label value="Min Alert" />
-                            <x-text-input wire:model="invMinQty" type="number" step="0.001" min="0" class="mt-1 block w-full text-xs tabular-nums" required />
+                            <x-text-input wire:model="invMinQty" type="number" step="0.001" class="mt-1 block w-full text-xs tabular-nums" />
+                            <x-input-error :messages="$errors->get('invMinQty')" class="mt-1" />
                         </div>
                         <div>
                             <x-input-label value="Cost (₱)" />
-                            <x-text-input wire:model="invUnitCost" type="number" step="0.01" min="0" class="mt-1 block w-full text-xs tabular-nums" />
+                            <x-text-input wire:model="invUnitCost" type="number" step="0.01" class="mt-1 block w-full text-xs tabular-nums" />
+                            <x-input-error :messages="$errors->get('invUnitCost')" class="mt-1" />
                         </div>
                     </div>
                     <div>
@@ -1285,8 +1291,18 @@ new class extends Component
                                     </td>
                                     <td class="px-4 py-2.5 text-right">
                                         <div class="inline-flex items-center gap-1.5">
-                                            @if (! $inv->is_archived)
-                                                <input type="number" step="0.001" wire:model="adjustQty.{{ $inv->id }}" placeholder="+10 / -2" class="w-24 rounded border-sage bg-canvas px-2 py-1 text-right text-xs tabular-nums">
+                                             @if (! $inv->is_archived)
+                                                <input
+                                                    type="number"
+                                                    step="0.001"
+                                                    wire:model="adjustQty.{{ $inv->id }}"
+                                                    placeholder="+10 / -2"
+                                                    @class([
+                                                        'w-24 rounded px-2 py-1 text-right text-xs tabular-nums',
+                                                        'border-red-500 bg-red-50/40 focus:border-red-500 focus:ring-red-500' => $errors->has('adjustQty.'.$inv->id),
+                                                        'border-sage bg-canvas' => ! $errors->has('adjustQty.'.$inv->id),
+                                                    ])
+                                                >
                                                 <button type="button" wire:click="applyStockAdjustment({{ $inv->id }})" class="rounded bg-forest px-2.5 py-1 text-xs font-medium text-white transition hover:bg-pine">Apply</button>
                                             @endif
                                             <button
@@ -1308,6 +1324,7 @@ new class extends Component
                                                 {{ $inv->is_archived ? 'Restore' : 'Archive' }}
                                             </button>
                                         </div>
+                                        <x-input-error :messages="$errors->get('adjustQty.'.$inv->id)" class="mt-1 text-right" />
                                     </td>
                                 </tr>
                             @empty
@@ -1481,15 +1498,15 @@ new class extends Component
             <!-- Add New Payment Channel -->
             <div class="rounded-lg border border-sage bg-surface p-5">
                 <h3 class="text-sm font-semibold text-forest">+ Add Another Payment Method (e.g. Maya, BPI, QRPh)</h3>
-                <form wire:submit="addPaymentChannel" class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <form wire:submit="addPaymentChannel" novalidate class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <div>
                         <x-input-label value="Method Name" />
-                        <x-text-input wire:model="newChannelLabel" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Maya / QRPh" required />
+                        <x-text-input wire:model="newChannelLabel" type="text" class="mt-1 block w-full text-xs" placeholder="e.g. Maya / QRPh" />
                         <x-input-error :messages="$errors->get('newChannelLabel')" class="mt-1" />
                     </div>
                     <div>
                         <x-input-label value="Account Name" />
-                        <x-text-input wire:model="newChannelAccountName" type="text" class="mt-1 block w-full text-xs" placeholder="Hub 97 Billiards & Restobar" required />
+                        <x-text-input wire:model="newChannelAccountName" type="text" class="mt-1 block w-full text-xs" placeholder="Hub 97 Billiards & Restobar" />
                         <x-input-error :messages="$errors->get('newChannelAccountName')" class="mt-1" />
                     </div>
                     <div>
@@ -1523,19 +1540,20 @@ new class extends Component
         <div class="mt-6 grid items-start gap-6 lg:grid-cols-12">
             <div class="rounded-lg border border-sage bg-surface p-5 lg:col-span-4">
                 <h2 class="text-base font-semibold text-forest">Create Staff Account</h2>
-                <form wire:submit="createStaffUser" class="mt-4 space-y-3">
+                <form wire:submit="createStaffUser" novalidate class="mt-4 space-y-3">
                     <div>
                         <x-input-label value="Full Name" />
-                        <x-text-input wire:model="staffName" type="text" class="mt-1 block w-full text-xs" required />
+                        <x-text-input wire:model="staffName" type="text" class="mt-1 block w-full text-xs" />
+                        <x-input-error :messages="$errors->get('staffName')" class="mt-1" />
                     </div>
                     <div>
                         <x-input-label value="Username" />
-                        <x-text-input wire:model="staffUsername" type="text" class="mt-1 block w-full text-xs" required />
+                        <x-text-input wire:model="staffUsername" type="text" class="mt-1 block w-full text-xs" />
                         <x-input-error :messages="$errors->get('staffUsername')" class="mt-1" />
                     </div>
                     <div>
                         <x-input-label value="Email" />
-                        <x-text-input wire:model="staffEmail" type="email" class="mt-1 block w-full text-xs" required />
+                        <x-text-input wire:model="staffEmail" type="email" class="mt-1 block w-full text-xs" />
                         <x-input-error :messages="$errors->get('staffEmail')" class="mt-1" />
                     </div>
                     <div>
@@ -1548,7 +1566,8 @@ new class extends Component
                     </div>
                     <div>
                         <x-input-label value="Password" />
-                        <x-text-input wire:model="staffPassword" type="password" class="mt-1 block w-full text-xs" required />
+                        <x-text-input wire:model="staffPassword" type="password" class="mt-1 block w-full text-xs" />
+                        <x-input-error :messages="$errors->get('staffPassword')" class="mt-1" />
                     </div>
                     <x-primary-button class="w-full text-xs">Create Account</x-primary-button>
                 </form>
