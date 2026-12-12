@@ -363,8 +363,7 @@ new class extends Component
         $this->menuDrinkTemp = '';
         $this->menuIsActive = true;
         $this->menuIsBucketEligible = false;
-        $firstInv = $this->firstIngredientIdForCategory();
-        $this->recipeRows = $firstInv ? [['inventory_item_id' => $firstInv, 'quantity' => '0.100']] : [];
+        $this->recipeRows = [];
     }
 
     private function selectedMenuCategory(): ?MenuCategory
@@ -422,33 +421,22 @@ new class extends Component
 
         $validIds = $items->pluck('id')->map(fn ($id) => (int) $id)->all();
 
-        $firstInv = $validIds[0] ?? null;
-
-        if ($this->recipeRows === [] && $firstInv !== null) {
-            $this->recipeRows = [['inventory_item_id' => $firstInv, 'quantity' => '0.100']];
-
-            return;
-        }
-
         foreach ($this->recipeRows as $idx => $row) {
             if (! in_array((int) ($row['inventory_item_id'] ?? 0), $validIds, true)) {
-                $this->recipeRows[$idx]['inventory_item_id'] = $firstInv ?? '';
+                $this->recipeRows[$idx]['inventory_item_id'] = '';
             }
         }
     }
 
     public function addRecipeRow(): void
     {
-        $firstInv = $this->firstIngredientIdForCategory();
-        $this->recipeRows[] = ['inventory_item_id' => $firstInv ?? '', 'quantity' => '1'];
+        $this->recipeRows[] = ['inventory_item_id' => '', 'quantity' => ''];
     }
 
     public function removeRecipeRow(int $idx): void
     {
-        if (count($this->recipeRows) > 1) {
-            unset($this->recipeRows[$idx]);
-            $this->recipeRows = array_values($this->recipeRows);
-        }
+        unset($this->recipeRows[$idx]);
+        $this->recipeRows = array_values($this->recipeRows);
     }
 
     public function saveMenuItem(): void
@@ -902,19 +890,22 @@ new class extends Component
                             </div>
 
                             <div class="mt-2 space-y-2">
-                                @foreach ($recipeRows as $idx => $row)
+                                @forelse ($recipeRows as $idx => $row)
                                     <div class="flex items-center gap-2 rounded-lg border border-sage bg-white p-2">
                                         <select wire:model="recipeRows.{{ $idx }}.inventory_item_id" class="block w-full rounded border-sage bg-canvas text-xs">
+                                            <option value="">-- Select Ingredient --</option>
                                             @foreach ($recipeIngredients as $inv)
                                                 <option value="{{ $inv->id }}">{{ $inv->name }} ({{ $inv->unit }})</option>
                                             @endforeach
                                         </select>
                                         <input type="number" step="0.001" min="0.001" wire:model="recipeRows.{{ $idx }}.quantity" class="w-24 rounded border-sage bg-white text-right text-xs tabular-nums" placeholder="Qty">
-                                        @if (count($recipeRows) > 1)
-                                            <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-charcoal/50 hover:text-charcoal">✕</button>
-                                        @endif
+                                        <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-charcoal/50 hover:text-charcoal">✕</button>
                                     </div>
-                                @endforeach
+                                @empty
+                                    <p class="rounded-lg border border-dashed border-sage bg-white/60 px-3 py-2 text-[11px] text-charcoal/60">
+                                        No ingredients linked yet. Click <strong>+ Add Ingredient</strong> to link stock items.
+                                    </p>
+                                @endforelse
                             </div>
                         </div>
                     @endif

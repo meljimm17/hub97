@@ -724,6 +724,7 @@ new class extends Component
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
         activeCat: null,
+        bucketPriceFilter: null,
         tempFilter: 'all',
         searchQuery: '',
         catalog: {},
@@ -786,10 +787,32 @@ new class extends Component
                 try { this.catalog = JSON.parse(el.textContent || '{}'); } catch (e) {}
             }
         },
+        bucketPriceOptions() {
+            const prices = new Set();
+            for (const item of Object.values(this.catalog)) {
+                if (item.bucketEligible) prices.add(Number(item.price));
+            }
+            return Array.from(prices).sort((a, b) => a - b);
+        },
+        activeBucketPrice() {
+            if (this.bucketPriceFilter !== null) return Number(this.bucketPriceFilter);
+            for (const [id, qty] of Object.entries(this.draftCart)) {
+                if (qty > 0 && this.catalog[id]?.bucketEligible) {
+                    return Number(this.catalog[id].price);
+                }
+            }
+            return null;
+        },
         matchesFilter(itemId) {
             const item = this.catalog[itemId];
             if (!item) return true;
-            if (this.activeCat !== null && item.catId !== this.activeCat) return false;
+            if (this.activeCat === 'bucket') {
+                if (!item.bucketEligible) return false;
+                const bp = this.activeBucketPrice();
+                if (bp !== null && Number(item.price) !== bp) return false;
+            } else if (this.activeCat !== null && item.catId !== this.activeCat) {
+                return false;
+            }
             if (this.tempFilter !== 'all' && item.temp !== this.tempFilter) return false;
             if (this.searchQuery.trim() !== '' && !item.search.includes(this.searchQuery.trim().toLowerCase())) return false;
             return true;
@@ -1453,6 +1476,41 @@ new class extends Component
                             {{ $category->name }}
                         </button>
                     @endforeach
+                    <button
+                        type="button"
+                        @click="activeCat = 'bucket'; bucketPriceFilter = null"
+                        :class="activeCat === 'bucket' ? 'bg-forest text-white shadow-sm' : 'border border-lime bg-lime/15 text-forest hover:bg-lime/25'"
+                        class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                    >
+                        Bucket (6 = −₱20)
+                    </button>
+                </div>
+
+                <!-- Bucket Mix & Match Same-Price Filter -->
+                <div x-cloak x-show="activeCat === 'bucket'" class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime bg-lime/10 px-3 py-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="font-semibold text-forest">Bucket Price:</span>
+                        <button
+                            type="button"
+                            @click="bucketPriceFilter = null"
+                            :class="activeBucketPrice() === null ? 'bg-forest text-white' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                            class="rounded px-2.5 py-1 text-[11px] font-medium transition"
+                        >
+                            All
+                        </button>
+                        <template x-for="bp in bucketPriceOptions()" :key="bp">
+                            <button
+                                type="button"
+                                @click="bucketPriceFilter = bp"
+                                :class="activeBucketPrice() === bp ? 'bg-forest text-white' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                                class="rounded px-2.5 py-1 text-[11px] font-semibold tabular-nums transition"
+                                x-text="formatPeso(bp)"
+                            ></button>
+                        </template>
+                    </div>
+                    <span class="text-[11px] font-medium text-forest">
+                        Mix &amp; match any 6 same-price drinks · <strong x-text="(draftLines().filter(l => l.bucketEligible).reduce((s, l) => s + l.qty, 0) % 6) + ' / 6'"></strong>
+                    </span>
                 </div>
 
                 <!-- Hot / Cold Drink Filter -->
