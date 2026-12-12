@@ -38,6 +38,10 @@ new class extends Component
     // Step 3 fields
     public string $gcashReference = '';
 
+    public bool $isDownpayment = false;
+
+    public string $downpaymentAmount = '';
+
     #[Validate('nullable|image|max:5120')]
     public $paymentScreenshot = null;
 
@@ -165,6 +169,7 @@ new class extends Component
         $this->validate([
             'gcashReference' => ['required', 'string', 'max:80'],
             'paymentScreenshot' => ['nullable', 'image', 'max:5120'],
+            'downpaymentAmount' => $this->isDownpayment ? ['required', 'numeric', 'gt:0'] : ['nullable'],
         ]);
 
         if (! $this->paymentScreenshot && $this->paymentScreenshotData === '') {
@@ -176,6 +181,7 @@ new class extends Component
             $reservation,
             $this->gcashReference,
             $this->paymentScreenshot ?: $this->paymentScreenshotData,
+            downpaymentAmount: $this->isDownpayment ? (float) $this->downpaymentAmount : null,
         );
 
         $this->paymentScreenshotData = '';
@@ -917,6 +923,43 @@ new class extends Component
                     <x-input-label for="gcash_ref" value="Payment Reference Number" />
                     <x-text-input id="gcash_ref" wire:model="gcashReference" type="text" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 9012345678901" required />
                     <x-input-error :messages="$errors->get('gcashReference')" class="mt-1" />
+                </div>
+
+                <!-- Downpayment Toggle & Amount Field -->
+                <div class="rounded-lg border border-sage bg-white p-3.5">
+                    <label class="flex cursor-pointer items-center justify-between gap-2 text-xs font-semibold text-forest">
+                        <span class="flex items-center gap-2">
+                            <input type="checkbox" wire:model.live="isDownpayment" class="rounded border-sage text-forest focus:ring-pine">
+                            <span>Pay Downpayment Only (Partial Payment)</span>
+                        </span>
+                        <span class="text-[11px] font-normal text-charcoal/60">Remaining balance settled at venue</span>
+                    </label>
+
+                    @if ($isDownpayment)
+                        <div class="mt-3 border-t border-sage pt-3">
+                            <x-input-label for="dp_amount" value="Downpayment Amount Paid (₱)" />
+                            <x-text-input
+                                id="dp_amount"
+                                wire:model.live="downpaymentAmount"
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                max="{{ $activeReservation->total_amount }}"
+                                class="mt-1 block w-full text-sm tabular-nums"
+                                placeholder="e.g. {{ number_format((float) $activeReservation->total_amount / 2, 2, '.', '') }}"
+                                required
+                            />
+                            <x-input-error :messages="$errors->get('downpaymentAmount')" class="mt-1" />
+                            @php
+                                $dpVal = is_numeric($downpaymentAmount) ? (float) $downpaymentAmount : 0;
+                                $balVal = max(0, (float) $activeReservation->total_amount - $dpVal);
+                            @endphp
+                            <div class="mt-1.5 flex justify-between text-xs text-charcoal/70">
+                                <span>Remaining Balance at Hub 97:</span>
+                                <strong class="tabular-nums text-forest">₱{{ number_format($balVal, 2) }}</strong>
+                            </div>
+                        </div>
+                    @endif
                 </div>
 
                 <div

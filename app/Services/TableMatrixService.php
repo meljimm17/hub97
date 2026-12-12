@@ -174,7 +174,7 @@ class TableMatrixService
                     $cells[$hour][$table->id] = [
                         'state' => 'closed',
                         'label' => 'Closed',
-                        'rate' => (float) $table->hourly_rate,
+                        'rate' => $table->rateForHour($hour),
                     ];
 
                     continue;
@@ -183,7 +183,7 @@ class TableMatrixService
                 $cells[$hour][$table->id] = [
                     'state' => 'available',
                     'label' => 'Available',
-                    'rate' => (float) $table->hourly_rate,
+                    'rate' => $table->rateForHour($hour),
                 ];
             }
         }
@@ -291,7 +291,7 @@ class TableMatrixService
                         ]);
                     }
 
-                    $rate = (float) $table->hourly_rate;
+                    $rate = $table->rateForHour($hour);
                     $total += $rate;
                     $normalized[] = [
                         'billiard_table_id' => $tableId,

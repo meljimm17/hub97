@@ -7,6 +7,7 @@ use App\Enums\ReservationStatus;
 use App\Enums\SessionStatus;
 use App\Enums\Station;
 use App\Enums\TabStatus;
+use App\Models\AuditLog;
 use App\Models\BilliardTable;
 use App\Models\MenuCategory;
 use App\Models\MenuItem;
@@ -76,6 +77,19 @@ new class extends Component
 
     public function mount(): void
     {
+        $requestedTabId = request()->integer('tab');
+        if ($requestedTabId > 0) {
+            $exists = Tab::query()
+                ->whereKey($requestedTabId)
+                ->where('status', TabStatus::Open->value)
+                ->exists();
+            if ($exists) {
+                $this->selectedTabId = $requestedTabId;
+
+                return;
+            }
+        }
+
         $this->selectedTabId = Tab::query()
             ->where('status', TabStatus::Open->value)
             ->latest('id')
@@ -205,6 +219,31 @@ new class extends Component
         $this->flashBanner = "Voided Round #{$order->round_no} and restored ingredient stock.";
     }
 
+    public function markOrderPaid(int $orderId): void
+    {
+        $order = Order::query()->with('tab')->findOrFail($orderId);
+
+        if ($order->status !== OrderStatus::Confirmed || $order->tab?->status !== TabStatus::Open) {
+            return;
+        }
+
+        $nextPaid = ! $order->is_paid;
+        $order->update([
+            'is_paid' => $nextPaid,
+            'paid_at' => $nextPaid ? now() : null,
+            'paid_method' => $nextPaid ? PaymentMethod::Cash->value : null,
+        ]);
+
+        AuditLog::record('POS', $nextPaid ? 'order_marked_paid' : 'order_marked_unpaid', "Round #{$order->round_no} on {$order->tab->code} marked ".($nextPaid ? 'Paid' : 'Unpaid').'.', $order);
+
+        $this->flashBanner = $nextPaid
+            ? "Round #{$order->round_no} marked as Paid."
+            : "Round #{$order->round_no} unmarked as Paid.";
+    }
+
+    /**
+     * @param  list<array{method: string, amount: float|int|string, reference?: string|null, payer?: string|null}>  $splitPayments
+     */
     public function completeCheckoutQuick(
         int $tabId,
         string $methodValue,
@@ -212,17 +251,18 @@ new class extends Component
         string $reference,
         BillingService $billingService,
         bool $isExact = false,
+        array $splitPayments = [],
     ): void {
         try {
             $tab = Tab::query()->findOrFail($tabId);
             $method = PaymentMethod::from($methodValue);
 
-            if ($isExact && $method === PaymentMethod::Cash) {
+            if ($splitPayments === [] && $isExact && $method === PaymentMethod::Cash) {
                 $preview = $billingService->preview($tab);
                 $tendered = $preview['total_due'];
             }
 
-            if ($method === PaymentMethod::Cash && $tendered <= 0) {
+            if ($splitPayments === [] && $method === PaymentMethod::Cash && $tendered <= 0) {
                 $preview ??= $billingService->preview($tab);
                 if ($preview['total_due'] > 0) {
                     throw ValidationException::withMessages([
@@ -237,6 +277,7 @@ new class extends Component
                 amountTendered: $tendered,
                 paymentReference: $reference,
                 cashier: auth()->user(),
+                splitPayments: $splitPayments,
             );
 
             $this->showCheckoutModal = false;
@@ -677,7 +718,7 @@ new class extends Component
     wire:poll.5s.visible
     x-on:round-confirmed.window="draftCart = {}; draftCustomLines = []; cartNotice = ''; sessionStorage.removeItem('hub97_pos_draft')"
     x-on:void-completed.window="voidOrderId = null; voidReasonText = ''"
-    x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''"
+    x-on:checkout-opened.window="payMethod = 'cash'; isExact = true; tenderedAmt = Number($event.detail.totalDue).toFixed(2); payRef = ''; isSplit = false; splitLegs = [{ method: 'cash', amount: '', reference: '', payer: '' }, { method: 'gcash', amount: '', reference: '', payer: '' }]"
     x-data="{
         nowUnix: Math.floor(Date.now() / 1000),
         activeCat: null,
@@ -720,6 +761,11 @@ new class extends Component
         isExact: true,
         tenderedAmt: '0.00',
         payRef: '',
+        isSplit: false,
+        splitLegs: [
+            { method: 'cash', amount: '', reference: '', payer: '' },
+            { method: 'gcash', amount: '', reference: '', payer: '' },
+        ],
 
         init() {
             this.syncCatalog();
@@ -1701,13 +1747,26 @@ new class extends Component
                                                 @if ($order->status === OrderStatus::Void)
                                                     <span class="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">Voided</span>
                                                 @else
-                                                    <button
-                                                        type="button"
-                                                        @click="voidOrderId = {{ $order->id }}; voidReasonText = ''"
-                                                        class="text-[11px] font-medium text-red-700 hover:underline"
-                                                    >
-                                                        Void Round
-                                                    </button>
+                                                    <div class="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            wire:click="markOrderPaid({{ $order->id }})"
+                                                            @class([
+                                                                'touch-manipulation rounded px-2 py-0.5 text-[10px] font-semibold transition',
+                                                                'bg-selected text-white' => $order->is_paid,
+                                                                'border border-sage bg-white text-charcoal hover:border-selected hover:text-forest' => ! $order->is_paid,
+                                                            ])
+                                                        >
+                                                            {{ $order->is_paid ? 'Paid ✓' : 'Mark Paid' }}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            @click="voidOrderId = {{ $order->id }}; voidReasonText = ''"
+                                                            class="text-[11px] font-medium text-red-700 hover:underline"
+                                                        >
+                                                            Void Round
+                                                        </button>
+                                                    </div>
                                                 @endif
                                             </div>
 
@@ -1963,8 +2022,14 @@ new class extends Component
 
                     @if ($billingPreview['prepayment_deduction'] > 0)
                         <div class="flex justify-between gap-2 border-t border-sage pt-2 font-medium tabular-nums text-selected">
-                            <span>Less: Verified GCash Reservation Prepayment</span>
+                            <span>Less: Verified Reservation Payment</span>
                             <span>−₱{{ number_format($billingPreview['prepayment_deduction'], 2) }}</span>
+                        </div>
+                    @endif
+                    @if (($billingPreview['paid_rounds_deduction'] ?? 0) > 0)
+                        <div class="flex justify-between gap-2 border-t border-sage pt-2 font-medium tabular-nums text-selected">
+                            <span>Less: Already-Paid Order Rounds</span>
+                            <span>−₱{{ number_format($billingPreview['paid_rounds_deduction'], 2) }}</span>
                         </div>
                     @endif
                 </div>
@@ -1974,7 +2039,56 @@ new class extends Component
                     <span class="text-xl font-bold tabular-nums text-forest">₱{{ number_format($billingPreview['total_due'], 2) }}</span>
                 </div>
 
-                <form @submit.prevent="$wire.completeCheckoutQuick({{ $selectedTab->id }}, payMethod, parseFloat(($refs.tenderedInput ? $refs.tenderedInput.value : tenderedAmt) || 0), payRef, isExact)" class="mt-4 space-y-4">
+                <form @submit.prevent="$wire.completeCheckoutQuick({{ $selectedTab->id }}, payMethod, parseFloat(($refs.tenderedInput ? $refs.tenderedInput.value : tenderedAmt) || 0), payRef, isExact, isSplit ? splitLegs : [])" class="mt-4 space-y-4">
+                    <div class="flex items-center justify-between rounded-lg border border-sage bg-white px-3 py-2">
+                        <label class="flex cursor-pointer items-center gap-2 text-xs font-semibold text-forest">
+                            <input type="checkbox" x-model="isSplit" class="rounded border-sage text-forest focus:ring-pine">
+                            <span>Split Payment (Multiple People / Methods)</span>
+                        </label>
+                        <button
+                            x-cloak
+                            x-show="isSplit"
+                            type="button"
+                            @click="splitLegs.push({ method: 'cash', amount: '', reference: '', payer: '' })"
+                            class="text-xs font-semibold text-pine hover:underline"
+                        >+ Add Payer</button>
+                    </div>
+
+                    <div x-cloak x-show="isSplit" class="space-y-2.5">
+                        <template x-for="(leg, idx) in splitLegs" :key="idx">
+                            <div class="rounded-lg border border-sage bg-white p-2.5 text-xs space-y-2">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-semibold text-forest" x-text="'Payer #' + (idx + 1)"></span>
+                                    <button
+                                        x-show="splitLegs.length > 2"
+                                        type="button"
+                                        @click="splitLegs.splice(idx, 1)"
+                                        class="text-red-700 hover:underline"
+                                    >Remove</button>
+                                </div>
+                                <div class="grid grid-cols-3 gap-2">
+                                    <select x-model="leg.method" class="rounded border-sage bg-canvas text-xs">
+                                        @foreach (PaymentMethod::cases() as $pm)
+                                            <option value="{{ $pm->value }}">{{ $pm->label() }}</option>
+                                        @endforeach
+                                    </select>
+                                    <input type="number" step="0.01" min="0" x-model="leg.amount" placeholder="Amount ₱" class="rounded border-sage bg-white px-2 py-1 text-right text-xs tabular-nums">
+                                    <input type="text" x-model="leg.payer" placeholder="Name (opt.)" class="rounded border-sage bg-white px-2 py-1 text-xs">
+                                </div>
+                                <div x-show="leg.method !== 'cash'">
+                                    <input type="text" x-model="leg.reference" placeholder="Reference number..." class="w-full rounded border-sage bg-white px-2 py-1 text-xs">
+                                </div>
+                            </div>
+                        </template>
+                        <div class="flex justify-between rounded-lg bg-surface px-3 py-2 text-xs font-semibold tabular-nums">
+                            <span>Split Total</span>
+                            <span class="text-forest" x-text="formatPeso(splitLegs.reduce((s, l) => s + parseFloat(l.amount || 0), 0))"></span>
+                        </div>
+                        <x-input-error :messages="$errors->get('amount_tendered')" class="mt-1" />
+                        <x-input-error :messages="$errors->get('payment_reference')" class="mt-1" />
+                    </div>
+
+                    <div x-show="!isSplit" class="space-y-4">
                     <div>
                         <x-input-label value="Payment Method" />
                         <div class="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -2030,6 +2144,7 @@ new class extends Component
                         <x-input-label value="Transaction / Reference Number" />
                         <x-text-input x-model="payRef" type="text" class="mt-1.5 block w-full text-sm" placeholder="Enter GCash / Bank / QR reference..." />
                         <x-input-error :messages="$errors->get('payment_reference')" class="mt-1.5" />
+                    </div>
                     </div>
 
                     <div class="flex justify-end gap-2 border-t border-sage pt-4">

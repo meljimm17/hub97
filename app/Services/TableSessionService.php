@@ -89,7 +89,7 @@ class TableSessionService
 
             $session->segments()->create([
                 'billiard_table_id' => $lockedTable->id,
-                'hourly_rate' => $lockedTable->hourly_rate,
+                'hourly_rate' => $lockedTable->rateForTime($now),
                 'started_at' => $now,
             ]);
 
@@ -168,10 +168,10 @@ class TableSessionService
                 'amount' => $amount,
             ]);
 
-            // Open Segment N+1 on destination table with its snapshotted hourly_rate
+            // Open Segment N+1 on destination table with its snapshotted time-based hourly_rate
             $lockedSession->segments()->create([
                 'billiard_table_id' => $lockedDestination->id,
-                'hourly_rate' => $lockedDestination->hourly_rate,
+                'hourly_rate' => $lockedDestination->rateForTime($now),
                 'started_at' => $now,
             ]);
 

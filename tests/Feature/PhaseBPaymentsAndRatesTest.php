@@ -1,0 +1,193 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Enums\PaymentMethod;
+use App\Enums\ReservationStatus;
+use App\Enums\TabStatus;
+use App\Models\BilliardTable;
+use App\Models\MenuItem;
+use App\Models\Receipt;
+use App\Models\Reservation;
+use App\Models\Tab;
+use App\Models\User;
+use App\Services\BillingService;
+use App\Services\PosOrderService;
+use App\Services\TableSessionService;
+use Carbon\CarbonImmutable;
+use Database\Seeders\BilliardTableSeeder;
+use Database\Seeders\MenuAndInventorySeeder;
+use Database\Seeders\SettingsSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Volt\Volt;
+use Tests\TestCase;
+
+class PhaseBPaymentsAndRatesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed([
+            BilliardTableSeeder::class,
+            MenuAndInventorySeeder::class,
+            SettingsSeeder::class,
+        ]);
+    }
+
+    public function test_time_based_table_pricing_applies_base_before_7pm_and_peak_from_7pm(): void
+    {
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $vip1 = BilliardTable::query()->where('name', 'VIP 1')->firstOrFail();
+
+        $this->assertSame(150.00, $table1->rateForHour(15));
+        $this->assertSame(150.00, $table1->rateForHour(18));
+        $this->assertSame(200.00, $table1->rateForHour(19));
+        $this->assertSame(200.00, $table1->rateForHour(24));
+        $this->assertSame(250.00, $vip1->rateForHour(19));
+
+        $daytime = CarbonImmutable::parse('2026-12-12 16:00:00', config('app.timezone'));
+        $evening = CarbonImmutable::parse('2026-12-12 20:00:00', config('app.timezone'));
+        $afterMidnight = CarbonImmutable::parse('2026-12-13 00:30:00', config('app.timezone'));
+
+        $this->assertSame(150.00, $table1->rateForTime($daytime));
+        $this->assertSame(200.00, $table1->rateForTime($evening));
+        $this->assertSame(200.00, $table1->rateForTime($afterMidnight));
+
+        $cashier = User::factory()->cashier()->create();
+        $sessionService = app(TableSessionService::class);
+        $session = $sessionService->startSession($table1, $cashier, 'Peak Guest', now: $evening);
+
+        $this->assertSame('200.00', $session->segments()->firstOrFail()->hourly_rate);
+    }
+
+    public function test_reservation_downpayment_saves_partial_prepayment_and_owner_preserves_it(): void
+    {
+        Storage::fake('payment-proofs');
+
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $tomorrow = CarbonImmutable::tomorrow(config('app.timezone'))->toDateString();
+
+        $flow = Volt::test('public.reservation-flow')
+            ->call('continueToDetails', [
+                ['billiard_table_id' => $table1->id, 'shift_date' => $tomorrow, 'slot_hour' => 19],
+                ['billiard_table_id' => $table1->id, 'shift_date' => $tomorrow, 'slot_hour' => 20],
+            ])
+            ->assertHasNoErrors()
+            ->set('customerName', 'Marco Reyes')
+            ->set('customerMobile', '09171234567')
+            ->set('customerEmail', 'marco@gmail.com')
+            ->call('submitDetails')
+            ->assertHasNoErrors()
+            ->set('isDownpayment', true)
+            ->set('downpaymentAmount', '150.00')
+            ->set('gcashReference', '1234567890123')
+            ->set('paymentScreenshot', UploadedFile::fake()->image('dp.jpg', 400, 600))
+            ->call('submitPayment')
+            ->assertHasNoErrors()
+            ->assertSet('step', 4);
+
+        $reservation = Reservation::query()->firstOrFail();
+        $this->assertSame('400.00', $reservation->total_amount);
+        $this->assertSame('150.00', $reservation->prepaid_amount);
+        $this->assertSame(ReservationStatus::PendingVerification, $reservation->status);
+
+        $owner = User::factory()->owner()->create();
+        $this->actingAs($owner);
+
+        Volt::test('owner.reservations-board')
+            ->call('confirmReservation', $reservation->id)
+            ->assertHasNoErrors();
+
+        $reservation->refresh();
+        $this->assertSame(ReservationStatus::Confirmed, $reservation->status);
+        $this->assertSame('150.00', $reservation->prepaid_amount);
+    }
+
+    public function test_individual_order_mark_paid_deducts_from_checkout_total_due(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $posService = app(PosOrderService::class);
+        $billingService = app(BillingService::class);
+
+        $tab = $posService->openCounterTab('Advance Payer', $cashier);
+        $wings = MenuItem::query()->where('name', 'Chicken Wings')->firstOrFail();
+        $beer = MenuItem::query()->where('name', 'San Miguel Pale Pilsen')->firstOrFail();
+
+        $order1 = $posService->confirmRound($tab, [
+            ['menu_item_id' => $wings->id, 'quantity' => 1],
+        ], $cashier);
+
+        $order2 = $posService->confirmRound($tab, [
+            ['menu_item_id' => $beer->id, 'quantity' => 1],
+        ], $cashier);
+
+        Volt::test('cashier.pos-board')
+            ->call('markOrderPaid', $order1->id)
+            ->assertHasNoErrors();
+
+        $order1->refresh();
+        $this->assertTrue($order1->is_paid);
+        $this->assertNotNull($order1->paid_at);
+
+        $preview = $billingService->preview($tab->fresh());
+        $expectedPaidDeduction = round((float) $order1->subtotal(), 2);
+        $expectedDue = round((float) $order2->subtotal(), 2);
+
+        $this->assertSame($expectedPaidDeduction, $preview['paid_rounds_deduction']);
+        $this->assertSame($expectedDue, $preview['total_due']);
+
+        $receipt = $billingService->checkout($tab->fresh(), PaymentMethod::Cash, $expectedDue, null, $cashier);
+        $this->assertSame(number_format($expectedDue, 2, '.', ''), $receipt->total_due);
+    }
+
+    public function test_split_payment_checkout_and_additional_order_after_payment(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $posService = app(PosOrderService::class);
+        $tab = $posService->openCounterTab('Group Table', $cashier);
+        $wings = MenuItem::query()->where('name', 'Chicken Wings')->firstOrFail();
+
+        $order = $posService->confirmRound($tab, [
+            ['menu_item_id' => $wings->id, 'quantity' => 1],
+        ], $cashier);
+
+        $total = (float) $order->subtotal();
+        $half = round($total / 2, 2);
+        $rest = round($total - $half, 2);
+
+        Volt::test('cashier.pos-board')
+            ->call('selectTab', $tab->id)
+            ->call('completeCheckoutQuick', $tab->id, 'cash', $total, '', false, [
+                ['payer' => 'Payer 1', 'method' => 'cash', 'amount' => (string) $half, 'reference' => ''],
+                ['payer' => 'Payer 2', 'method' => 'gcash', 'amount' => (string) $rest, 'reference' => 'GCASH-9911'],
+            ])
+            ->assertHasNoErrors();
+
+        $receipt = Receipt::query()->firstOrFail();
+        $this->assertIsArray($receipt->split_payments);
+        $this->assertCount(2, $receipt->split_payments);
+        $this->assertSame('GCASH-9911', $receipt->split_payments[1]['reference']);
+
+        $this->get(route('cashier.receipts.show', $receipt))
+            ->assertOk()
+            ->assertSee('Split Payment Breakdown')
+            ->assertSee('GCASH-9911')
+            ->assertSee('+ Additional Order');
+
+        $response = $this->post(route('cashier.receipts.additional-order', $receipt));
+        $addOnTab = Tab::query()
+            ->where('status', TabStatus::Open->value)
+            ->where('customer_name', 'Group Table (Add-On)')
+            ->firstOrFail();
+
+        $response->assertRedirect(route('cashier.pos', ['tab' => $addOnTab->id]));
+    }
+}

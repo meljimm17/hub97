@@ -339,7 +339,7 @@ class CashierVoltBoardsTest extends TestCase
 
         $stopped = $sessionService->stopSession($opened, $cashier, now: $tSwitch);
         $this->assertSame(20, $stopped->segments->first()->minutes);
-        $this->assertSame('50.00', $stopped->segments->first()->amount);
+        $this->assertSame('66.67', $stopped->segments->first()->amount);
 
         // 2) Fixed walk-in at 6:12 PM on Table 2 auto-frees table at 7:12 PM
         $tFixed = Carbon::today(config('app.timezone'))->setTime(18, 12);

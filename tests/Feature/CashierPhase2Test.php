@@ -45,7 +45,7 @@ class CashierPhase2Test extends TestCase
     public function test_seeded_tables_and_all_eight_hub97_categories_exist(): void
     {
         $this->assertSame(5, BilliardTable::query()->count());
-        $this->assertSame(8, MenuCategory::query()->count());
+        $this->assertSame(9, MenuCategory::query()->count());
         $this->assertGreaterThanOrEqual(20, MenuItem::query()->count());
 
         $sanMiguel = MenuItem::query()->where('name', 'San Miguel Pale Pilsen')->firstOrFail();

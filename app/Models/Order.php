@@ -12,6 +12,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'tab_id',
     'round_no',
     'status',
+    'is_paid',
+    'paid_at',
+    'paid_method',
     'confirmed_at',
     'confirmed_by',
     'voided_at',
@@ -25,6 +28,8 @@ class Order extends Model
         return [
             'round_no' => 'integer',
             'status' => OrderStatus::class,
+            'is_paid' => 'boolean',
+            'paid_at' => 'datetime',
             'confirmed_at' => 'datetime',
             'voided_at' => 'datetime',
         ];

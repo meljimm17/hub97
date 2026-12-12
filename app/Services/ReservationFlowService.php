@@ -71,13 +71,27 @@ class ReservationFlowService
         string $gcashReference,
         UploadedFile|string $screenshot,
         ?DateTimeInterface $now = null,
+        ?float $downpaymentAmount = null,
     ): Reservation {
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
         $this->assertValidHold($reservation, $now);
 
         $ref = trim($gcashReference);
         if ($ref === '') {
-            throw ValidationException::withMessages(['gcash_reference' => 'Enter your GCash reference number.']);
+            throw ValidationException::withMessages(['gcash_reference' => 'Enter your payment reference number.']);
+        }
+
+        $total = (float) $reservation->total_amount;
+        $prepaid = $total;
+
+        if ($downpaymentAmount !== null) {
+            $dp = round($downpaymentAmount, 2);
+            if ($dp <= 0 || $dp > $total) {
+                throw ValidationException::withMessages([
+                    'downpaymentAmount' => 'Downpayment must be greater than ₱0 and not exceed ₱'.number_format($total, 2).'.',
+                ]);
+            }
+            $prepaid = $dp;
         }
 
         if ($screenshot instanceof UploadedFile) {
@@ -89,6 +103,7 @@ class ReservationFlowService
         $reservation->update([
             'status' => ReservationStatus::PendingVerification,
             'hold_expires_at' => null,
+            'prepaid_amount' => $prepaid,
             'gcash_reference' => $ref,
             'payment_proof_path' => $path,
         ]);
@@ -137,9 +152,13 @@ class ReservationFlowService
                 throw ValidationException::withMessages(['reservation' => 'Only pending reservations can be confirmed.']);
             }
 
+            $verifiedPrepaid = (float) $locked->prepaid_amount > 0
+                ? round((float) $locked->prepaid_amount, 2)
+                : $locked->total_amount;
+
             $locked->update([
                 'status' => ReservationStatus::Confirmed,
-                'prepaid_amount' => $locked->total_amount,
+                'prepaid_amount' => $verifiedPrepaid,
                 'verified_by' => $owner->id,
                 'verified_at' => $now,
                 'rejection_reason' => null,

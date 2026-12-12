@@ -25,6 +25,7 @@ use Illuminate\Support\Carbon;
     'change_due',
     'payment_method',
     'payment_reference',
+    'split_payments',
     'cashier_id',
     'paid_at',
 ])]
@@ -41,6 +42,7 @@ class Receipt extends Model
             'amount_tendered' => 'decimal:2',
             'change_due' => 'decimal:2',
             'payment_method' => PaymentMethod::class,
+            'split_payments' => 'array',
             'paid_at' => 'datetime',
         ];
     }

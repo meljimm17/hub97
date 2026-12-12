@@ -67,6 +67,9 @@ new class extends Component
     /** @var array<int, string> */
     public array $tableRates = [];
 
+    /** @var array<int, string> */
+    public array $tablePeakRates = [];
+
     /** @var array<int, bool> */
     public array $tableActive = [];
 
@@ -301,10 +304,13 @@ new class extends Component
     {
         $table = BilliardTable::query()->findOrFail($tableId);
         $rate = round((float) ($this->tableRates[$tableId] ?? $table->hourly_rate), 2);
+        $peakRaw = trim((string) ($this->tablePeakRates[$tableId] ?? ''));
+        $peakRate = $peakRaw !== '' ? max(1.0, round((float) $peakRaw, 2)) : null;
         $active = (bool) ($this->tableActive[$tableId] ?? true);
 
         $update = [
             'hourly_rate' => max(1.0, $rate),
+            'peak_hourly_rate' => $peakRate,
             'is_active' => $active,
         ];
 
@@ -689,6 +695,7 @@ new class extends Component
     {
         foreach (BilliardTable::query()->orderBy('sort_order')->get() as $t) {
             $this->tableRates[$t->id] = (string) $t->hourly_rate;
+            $this->tablePeakRates[$t->id] = $t->peak_hourly_rate !== null ? (string) $t->peak_hourly_rate : '';
             $this->tableActive[$t->id] = (bool) $t->is_active;
         }
     }
@@ -1152,8 +1159,12 @@ new class extends Component
 
                     <div class="mt-3 space-y-3">
                         <div>
-                            <x-input-label value="Hourly Rate (₱)" />
+                            <x-input-label value="Base Hourly Rate (3 PM – 7 PM, ₱)" />
                             <x-text-input wire:model="tableRates.{{ $t->id }}" type="number" step="0.01" min="1" class="mt-1 block w-full text-xs tabular-nums" />
+                        </div>
+                        <div>
+                            <x-input-label value="Peak Rate (7 PM – 1 AM, ₱ · optional)" />
+                            <x-text-input wire:model="tablePeakRates.{{ $t->id }}" type="number" step="0.01" min="1" placeholder="Same as base rate" class="mt-1 block w-full text-xs tabular-nums" />
                         </div>
                         <div>
                             <x-input-label value="Upload Table Photo (optional)" />

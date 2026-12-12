@@ -8,6 +8,15 @@
             </a>
 
             <div class="flex items-center gap-2">
+                <form method="POST" action="{{ route('cashier.receipts.additional-order', $receipt) }}">
+                    @csrf
+                    <button
+                        type="submit"
+                        class="rounded-lg border border-pine bg-surface px-3.5 py-2 text-xs font-semibold text-forest shadow-sm hover:bg-pine/10"
+                    >
+                        + Additional Order
+                    </button>
+                </form>
                 <a href="{{ route('cashier.receipts.index') }}" wire:navigate class="rounded-lg border border-sage bg-white px-3.5 py-2 text-xs font-medium text-charcoal shadow-sm hover:border-pine">
                     All Shift Receipts
                 </a>
@@ -116,6 +125,22 @@
                 </div>
 
                 <div class="mt-2 space-y-1 border-t border-sage/60 pt-2.5 text-charcoal/70">
+                    @if (! empty($receipt->split_payments))
+                        <div class="mb-1.5 font-semibold text-charcoal">Split Payment Breakdown</div>
+                        @foreach ($receipt->split_payments as $leg)
+                            <div class="flex justify-between">
+                                <span>
+                                    {{ $leg['payer'] ?? 'Payer' }}
+                                    · {{ \App\Enums\PaymentMethod::tryFrom((string) ($leg['method'] ?? 'cash'))?->label() ?? ucfirst((string) ($leg['method'] ?? 'cash')) }}
+                                    @if (! empty($leg['reference']))
+                                        <span class="text-charcoal/50">({{ $leg['reference'] }})</span>
+                                    @endif
+                                </span>
+                                <span class="font-medium text-charcoal">₱{{ number_format((float) ($leg['amount'] ?? 0), 2) }}</span>
+                            </div>
+                        @endforeach
+                        <div class="border-t border-sage/40 pt-1"></div>
+                    @endif
                     <div class="flex justify-between">
                         <span>Payment Method</span>
                         <span class="font-medium text-charcoal">{{ $receipt->payment_method->label() }}</span>

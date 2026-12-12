@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Cashier;
 
 use App\Enums\PaymentMethod;
+use App\Enums\TabStatus;
+use App\Enums\TabType;
 use App\Http\Controllers\Controller;
 use App\Models\Receipt;
+use App\Models\Tab;
+use App\Services\PosOrderService;
 use App\Support\Shift;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\View\View;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class ReceiptController extends Controller
@@ -76,5 +81,22 @@ class ReceiptController extends Controller
         return view('cashier.receipts.show', [
             'receipt' => $receipt,
         ]);
+    }
+
+    public function additionalOrder(Request $request, Receipt $receipt, PosOrderService $posService): RedirectResponse
+    {
+        $label = trim($receipt->customer_name).' (Add-On)';
+
+        $existing = Tab::query()
+            ->where('type', TabType::Counter->value)
+            ->where('status', TabStatus::Open->value)
+            ->whereRaw('LOWER(TRIM(customer_name)) = ?', [strtolower($label)])
+            ->first();
+
+        $tab = $existing ?? $posService->openCounterTab($label, $request->user());
+
+        return redirect()
+            ->route('cashier.pos', ['tab' => $tab->id])
+            ->with('status', "Opened follow-up order tab for {$receipt->customer_name} ({$receipt->receipt_no}).");
     }
 }

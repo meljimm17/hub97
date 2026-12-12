@@ -73,16 +73,22 @@ class BillingService
         $tableSubtotal = round($tableSubtotal, 2);
         $fnbLines = [];
         $fnbSubtotal = 0.0;
+        $paidRoundsTotal = 0.0;
 
         foreach ($tab->orders->where('status', OrderStatus::Confirmed) as $order) {
+            $roundSum = 0.0;
             foreach ($order->items as $item) {
                 $fnbSubtotal += (float) $item->line_total;
+                $roundSum += (float) $item->line_total;
                 $fnbLines[] = [
-                    'description' => "[R{$order->round_no}] {$item->name}",
+                    'description' => "[R{$order->round_no}] {$item->name}".($order->is_paid ? ' (Paid)' : ''),
                     'quantity' => $item->quantity,
                     'unit_price' => (float) $item->unit_price,
                     'amount' => (float) $item->line_total,
                 ];
+            }
+            if ($order->is_paid) {
+                $paidRoundsTotal += $roundSum;
             }
         }
 
@@ -90,13 +96,15 @@ class BillingService
         $gross = round($tableSubtotal + $fnbSubtotal, 2);
         $verifiedPrepay = $tab->verifiedPrepayment();
         $appliedPrepay = min($gross, $verifiedPrepay);
-        $totalDue = max(0.0, round($gross - $appliedPrepay, 2));
+        $paidRoundsDeduction = round(min(max(0.0, $gross - $appliedPrepay), $paidRoundsTotal), 2);
+        $totalDue = max(0.0, round($gross - $appliedPrepay - $paidRoundsDeduction, 2));
 
         return [
             'table_subtotal' => $tableSubtotal,
             'fnb_subtotal' => $fnbSubtotal,
             'gross_total' => $gross,
             'prepayment_deduction' => round($appliedPrepay, 2),
+            'paid_rounds_deduction' => $paidRoundsDeduction,
             'total_due' => $totalDue,
             'segments' => $segmentsOut,
             'fnb_lines' => $fnbLines,
@@ -104,7 +112,9 @@ class BillingService
     }
 
     /**
-     * Finalize billing on an open Tab: stops active session if running, records payment, and issues Official Receipt.
+     * Finalize billing on an open Tab: stops active session if running, records payment (single or split), and issues Official Receipt.
+     *
+     * @param  list<array{method: string, amount: float|int|string, reference?: string|null, payer?: string|null}>  $splitPayments
      */
     public function checkout(
         Tab $tab,
@@ -113,10 +123,11 @@ class BillingService
         ?string $paymentReference,
         User $cashier,
         ?DateTimeInterface $now = null,
+        array $splitPayments = [],
     ): Receipt {
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
 
-        return DB::transaction(function () use ($tab, $paymentMethod, $amountTendered, $paymentReference, $cashier, $now): Receipt {
+        return DB::transaction(function () use ($tab, $paymentMethod, $amountTendered, $paymentReference, $cashier, $now, $splitPayments): Receipt {
             /** @var Tab $lockedTab */
             $lockedTab = Tab::query()->with(['tableSession.reservation', 'orders.items'])->lockForUpdate()->findOrFail($tab->id);
 
@@ -138,26 +149,82 @@ class BillingService
             }
 
             $totalDue = $breakdown['total_due'];
-            $tendered = $paymentMethod === PaymentMethod::Cash
-                ? round($amountTendered, 2)
-                : ($amountTendered > 0 ? round($amountTendered, 2) : $totalDue);
+            $normalizedSplits = [];
 
-            if ($tendered + 1e-9 < $totalDue) {
-                throw ValidationException::withMessages([
-                    'amount_tendered' => 'Amount tendered (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
-                ]);
+            if ($splitPayments !== []) {
+                $tendered = 0.0;
+                $hasCashLeg = false;
+                $primaryMethod = $paymentMethod;
+                $largestLeg = -1.0;
+                $refs = [];
+
+                foreach ($splitPayments as $leg) {
+                    $legAmt = round((float) ($leg['amount'] ?? 0), 2);
+                    if ($legAmt <= 0) {
+                        continue;
+                    }
+                    $legMethod = PaymentMethod::from((string) ($leg['method'] ?? 'cash'));
+                    $legRef = isset($leg['reference']) && trim((string) $leg['reference']) !== '' ? trim((string) $leg['reference']) : null;
+                    $legPayer = isset($leg['payer']) && trim((string) $leg['payer']) !== '' ? trim((string) $leg['payer']) : null;
+
+                    if ($legMethod->requiresReference() && $legRef === null) {
+                        throw ValidationException::withMessages([
+                            'payment_reference' => "Enter the {$legMethod->label()} reference number for the split payment.",
+                        ]);
+                    }
+
+                    if ($legMethod === PaymentMethod::Cash) {
+                        $hasCashLeg = true;
+                    }
+                    if ($legAmt > $largestLeg) {
+                        $largestLeg = $legAmt;
+                        $primaryMethod = $legMethod;
+                    }
+                    if ($legRef !== null) {
+                        $refs[] = "{$legMethod->label()}: {$legRef}";
+                    }
+
+                    $tendered = round($tendered + $legAmt, 2);
+                    $normalizedSplits[] = [
+                        'method' => $legMethod->value,
+                        'label' => $legMethod->label(),
+                        'amount' => $legAmt,
+                        'reference' => $legRef,
+                        'payer' => $legPayer,
+                    ];
+                }
+
+                if ($normalizedSplits === [] || $tendered + 1e-9 < $totalDue) {
+                    throw ValidationException::withMessages([
+                        'amount_tendered' => 'Split payments total (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
+                    ]);
+                }
+
+                $paymentMethod = $primaryMethod;
+                $ref = $refs !== [] ? implode(' | ', $refs) : null;
+                $changeDue = $hasCashLeg ? max(0.0, round($tendered - $totalDue, 2)) : 0.0;
+            } else {
+                $tendered = $paymentMethod === PaymentMethod::Cash
+                    ? round($amountTendered, 2)
+                    : ($amountTendered > 0 ? round($amountTendered, 2) : $totalDue);
+
+                if ($tendered + 1e-9 < $totalDue) {
+                    throw ValidationException::withMessages([
+                        'amount_tendered' => 'Amount tendered (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
+                    ]);
+                }
+
+                $ref = $paymentReference !== null && trim($paymentReference) !== '' ? trim($paymentReference) : null;
+                if ($paymentMethod->requiresReference() && $totalDue > 0 && $ref === null) {
+                    throw ValidationException::withMessages([
+                        'payment_reference' => "Enter the {$paymentMethod->label()} reference number.",
+                    ]);
+                }
+
+                $changeDue = $paymentMethod === PaymentMethod::Cash
+                    ? max(0.0, round($tendered - $totalDue, 2))
+                    : 0.0;
             }
-
-            $ref = $paymentReference !== null && trim($paymentReference) !== '' ? trim($paymentReference) : null;
-            if ($paymentMethod->requiresReference() && $totalDue > 0 && $ref === null) {
-                throw ValidationException::withMessages([
-                    'payment_reference' => "Enter the {$paymentMethod->label()} reference number.",
-                ]);
-            }
-
-            $changeDue = $paymentMethod === PaymentMethod::Cash
-                ? max(0.0, round($tendered - $totalDue, 2))
-                : 0.0;
 
             $shiftDate = Shift::dateFor($now)->toDateString();
             $reservation = $session?->reservation;
@@ -177,6 +244,7 @@ class BillingService
                 'change_due' => $changeDue,
                 'payment_method' => $paymentMethod,
                 'payment_reference' => $ref,
+                'split_payments' => $normalizedSplits !== [] ? $normalizedSplits : null,
                 'cashier_id' => $cashier->id,
                 'paid_at' => $now,
             ]);
@@ -204,10 +272,20 @@ class BillingService
             if ($breakdown['prepayment_deduction'] > 0 && $reservation !== null) {
                 $receipt->lines()->create([
                     'line_type' => ReceiptLineType::Prepayment,
-                    'description' => "Less: Verified GCash Reservation ({$reservation->code})",
+                    'description' => "Less: Verified Reservation Payment ({$reservation->code})",
                     'quantity' => 1,
                     'unit_price' => -$breakdown['prepayment_deduction'],
                     'amount' => -$breakdown['prepayment_deduction'],
+                ]);
+            }
+
+            if ($breakdown['paid_rounds_deduction'] > 0) {
+                $receipt->lines()->create([
+                    'line_type' => ReceiptLineType::Prepayment,
+                    'description' => 'Less: Already-Paid Order Rounds',
+                    'quantity' => 1,
+                    'unit_price' => -$breakdown['paid_rounds_deduction'],
+                    'amount' => -$breakdown['paid_rounds_deduction'],
                 ]);
             }
 

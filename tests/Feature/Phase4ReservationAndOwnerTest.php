@@ -67,7 +67,7 @@ class Phase4ReservationAndOwnerTest extends TestCase
         $reservation = Reservation::query()->firstOrFail();
         $this->assertSame(ReservationStatus::Held, $reservation->status);
         $this->assertNotNull($reservation->hold_expires_at);
-        $this->assertSame('400.00', $reservation->total_amount);
+        $this->assertSame('450.00', $reservation->total_amount);
 
         // Refreshing in Step 2 stays in Step 2
         Volt::test('public.reservation-flow')->assertSet('step', 2)->assertSet('reservationId', $reservation->id);
@@ -123,7 +123,7 @@ class Phase4ReservationAndOwnerTest extends TestCase
             ->assertHasNoErrors();
 
         $this->assertSame(ReservationStatus::Confirmed, $reservation->fresh()->status);
-        $this->assertSame('400.00', $reservation->fresh()->prepaid_amount);
+        $this->assertSame('450.00', $reservation->fresh()->prepaid_amount);
 
         Mail::assertSent(ReservationConfirmedMail::class, function (ReservationConfirmedMail $mail) use ($reservation) {
             return $mail->hasTo('clarisse@gmail.com') && $mail->reservation->id === $reservation->id;

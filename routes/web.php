@@ -52,6 +52,7 @@ Route::middleware(['auth', 'role:cashier,owner'])->prefix('cashier')->name('cash
     Route::get('stock', [StockController::class, 'index'])->name('stock');
     Route::get('receipts', [ReceiptController::class, 'index'])->name('receipts.index');
     Route::get('receipts/{receipt}', [ReceiptController::class, 'show'])->name('receipts.show');
+    Route::post('receipts/{receipt}/additional-order', [ReceiptController::class, 'additionalOrder'])->name('receipts.additional-order');
 });
 
 // Kitchen Chief workspace
