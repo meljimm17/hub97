@@ -109,14 +109,21 @@ new class extends Component
 
                 @php
                     $statusVal = $reservation->status->value;
+                    $isMyPartial = (float) $reservation->prepaid_amount > 0 && (float) $reservation->prepaid_amount < (float) $reservation->total_amount;
+                    $myStatusLabel = match (true) {
+                        $isMyPartial && $statusVal === 'confirmed' => 'Confirmed · Partial',
+                        $isMyPartial && $statusVal === 'pending_verification' => 'Pending · Partial',
+                        default => $reservation->status->label(),
+                    };
                 @endphp
                 <span @class([
                     'rounded-full px-3 py-1 text-xs font-semibold',
-                    'bg-selected/15 text-selected' => $statusVal === 'confirmed' || $statusVal === 'completed',
-                    'bg-amber/30 text-charcoal' => $statusVal === 'pending_verification' || $statusVal === 'held',
+                    'bg-amber/30 text-charcoal' => $isMyPartial && in_array($statusVal, ['confirmed', 'pending_verification'], true),
+                    'bg-selected/15 text-selected' => ! $isMyPartial && ($statusVal === 'confirmed' || $statusVal === 'completed'),
+                    'bg-amber/30 text-charcoal' => ! $isMyPartial && ($statusVal === 'pending_verification' || $statusVal === 'held'),
                     'bg-red-100 text-red-800' => $statusVal === 'rejected' || $statusVal === 'expired' || $statusVal === 'cancelled',
                 ])>
-                    {{ $reservation->status->label() }}
+                    {{ $myStatusLabel }}
                 </span>
             </div>
 

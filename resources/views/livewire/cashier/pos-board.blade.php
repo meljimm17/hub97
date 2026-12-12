@@ -643,6 +643,7 @@ new class extends Component
                 'name' => $mi->name,
                 'price' => (float) $mi->price,
                 'catId' => $mi->menu_category_id,
+                'catName' => $mi->category?->name ?? '',
                 'station' => $mi->category?->station->value ?? 'kitchen',
                 'temp' => $mi->drink_temp,
                 'bucketEligible' => (bool) $mi->is_bucket_eligible,
@@ -671,6 +672,7 @@ new class extends Component
                 'price' => (float) $inv->addon_price,
                 'deduct' => (float) ($inv->addon_qty ?? 1),
                 'stock' => (float) $inv->stock_qty,
+                'tags' => array_values(array_map('strval', $inv->category_tags ?? [])),
             ])
             ->values()
             ->all();
@@ -839,6 +841,28 @@ new class extends Component
             if (cur <= 1) delete next[addonId];
             else next[addonId] = cur - 1;
             this.customAddons = next;
+        },
+        filteredAddonShots() {
+            const item = this.catalog[this.customItemId];
+            if (!item) return [];
+            const cat = (item.catName || '').toLowerCase();
+            const isCoffeeOrNonAlc = cat.includes('coffee') || cat.includes('non-alcoholic');
+            if (isCoffeeOrNonAlc) {
+                return (this.addonShots || []).filter(s => {
+                    const tags = (s.tags || []).map(t => t.toLowerCase());
+                    const isCoffeeTag = tags.length === 0 || tags.some(t => t.includes('coffee') || t.includes('non-alcoholic'));
+                    const isShotOrMilk = /shot|espresso|milk/i.test(s.name || '');
+                    return isCoffeeTag && isShotOrMilk;
+                });
+            }
+            const isAlcoholic = cat.includes('alcohol') || cat.includes('one shot');
+            if (isAlcoholic) {
+                return (this.addonShots || []).filter(s => {
+                    const tags = (s.tags || []).map(t => t.toLowerCase());
+                    return tags.length === 0 || tags.some(t => t.includes('alcohol') || t.includes('one shot'));
+                });
+            }
+            return this.addonShots || [];
         },
         confirmCustomize() {
             const item = this.catalog[this.customItemId];
@@ -2216,10 +2240,10 @@ new class extends Component
             </div>
 
             <!-- Add 1-Shot / Extra Ingredients from Inventory -->
-            <div x-show="addonShots.length > 0" class="mt-4 border-t border-sage pt-3">
-                <div class="text-xs font-semibold uppercase tracking-wide text-forest">Add 1-Shot / Extra Ingredients</div>
+            <div x-show="filteredAddonShots().length > 0" class="mt-4 border-t border-sage pt-3">
+                <div class="text-xs font-semibold uppercase tracking-wide text-forest">Add 1-Shot / Milk</div>
                 <div class="mt-2 max-h-48 space-y-1.5 overflow-y-auto pr-1">
-                    <template x-for="shot in addonShots" :key="shot.id">
+                    <template x-for="shot in filteredAddonShots()" :key="shot.id">
                         <div class="flex items-center justify-between gap-2 rounded-lg border border-sage bg-white px-3 py-2 text-xs">
                             <div class="min-w-0">
                                 <div class="truncate font-medium text-charcoal" x-text="shot.name"></div>

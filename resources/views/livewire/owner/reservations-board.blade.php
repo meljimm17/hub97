@@ -230,9 +230,20 @@ new class extends Component
                                         </span>
                                     @endif
                                 </td>
+                                @php
+                                    $isRowPartial = (float) $r->prepaid_amount > 0 && (float) $r->prepaid_amount < (float) $r->total_amount;
+                                    $rowStatusLabel = match (true) {
+                                        $isRowPartial && $r->status === ReservationStatus::Confirmed => 'Confirmed · Partial',
+                                        $isRowPartial && $r->status === ReservationStatus::PendingVerification => 'Pending · Partial',
+                                        default => $r->status->label(),
+                                    };
+                                    $rowStatusClass = ($isRowPartial && in_array($r->status, [ReservationStatus::Confirmed, ReservationStatus::PendingVerification], true))
+                                        ? 'border-amber bg-amber/30 text-charcoal'
+                                        : $statusBadge;
+                                @endphp
                                 <td class="px-3 py-3">
-                                    <span class="inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold {{ $statusBadge }}">
-                                        {{ $r->status->label() }}
+                                    <span class="inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold {{ $rowStatusClass }}">
+                                        {{ $rowStatusLabel }}
                                     </span>
                                 </td>
                                 <td class="whitespace-nowrap px-4 py-3 text-right">
