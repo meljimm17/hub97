@@ -32,6 +32,17 @@
         @apply bg-canvas text-charcoal antialiased;
     }
 
+    button,
+    a,
+    [role='button'],
+    input,
+    select,
+    textarea,
+    label {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+    }
+
     *,
     ::after,
     ::before {

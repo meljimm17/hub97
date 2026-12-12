@@ -222,7 +222,14 @@ new class extends Component
                                     @endif
                                 </td>
                                 <td class="px-3 py-3 font-mono text-[11px] text-charcoal/80">{{ $r->gcash_reference ?: '—' }}</td>
-                                <td class="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-charcoal">₱{{ number_format((float) $r->total_amount, 2) }}</td>
+                                <td class="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-charcoal">
+                                    <div>₱{{ number_format((float) $r->total_amount, 2) }}</div>
+                                    @if ((float) $r->prepaid_amount > 0 && (float) $r->prepaid_amount < (float) $r->total_amount)
+                                        <span class="mt-0.5 inline-block rounded-full border border-amber bg-amber/30 px-2 py-0.5 text-[10px] font-semibold text-charcoal">
+                                            Partial · ₱{{ number_format((float) $r->prepaid_amount, 2) }}
+                                        </span>
+                                    @endif
+                                </td>
                                 <td class="px-3 py-3">
                                     <span class="inline-block whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-semibold {{ $statusBadge }}">
                                         {{ $r->status->label() }}
@@ -308,6 +315,35 @@ new class extends Component
                         <span class="text-charcoal/60">Total Amount</span>
                         <span class="text-base font-bold tabular-nums text-forest">₱{{ number_format((float) $inspecting->total_amount, 2) }}</span>
                     </div>
+                    @php
+                        $prepaidAmt = (float) $inspecting->prepaid_amount;
+                        $totalAmt = (float) $inspecting->total_amount;
+                        $isPartialPayment = $prepaidAmt > 0 && $prepaidAmt < $totalAmt;
+                    @endphp
+                    <div class="flex items-center justify-between gap-3 border-t border-sage/60 pt-2">
+                        <span class="text-charcoal/60">Payment Type</span>
+                        @if ($isPartialPayment)
+                            <span class="inline-flex items-center rounded-full border border-amber bg-amber/30 px-2.5 py-0.5 text-[11px] font-semibold text-charcoal">
+                                Partial (Downpayment)
+                            </span>
+                        @elseif ($prepaidAmt >= $totalAmt && $totalAmt > 0)
+                            <span class="inline-flex items-center rounded-full border border-selected/30 bg-selected/15 px-2.5 py-0.5 text-[11px] font-semibold text-selected">
+                                Full Payment
+                            </span>
+                        @else
+                            <span class="text-charcoal/55">—</span>
+                        @endif
+                    </div>
+                    @if ($isPartialPayment)
+                        <div class="flex items-center justify-between gap-3 border-t border-sage/60 pt-2">
+                            <span class="text-charcoal/60">Paid (Downpayment)</span>
+                            <span class="font-semibold tabular-nums text-forest">₱{{ number_format($prepaidAmt, 2) }}</span>
+                        </div>
+                        <div class="flex items-center justify-between gap-3 border-t border-sage/60 pt-2">
+                            <span class="text-charcoal/60">Remaining Balance</span>
+                            <span class="font-bold tabular-nums text-amber-800">₱{{ number_format(max(0, $totalAmt - $prepaidAmt), 2) }}</span>
+                        </div>
+                    @endif
                 </div>
 
                 <!-- Submitted Payment Screenshot -->

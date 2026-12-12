@@ -99,6 +99,10 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $this->actingAs($owner);
 
         Volt::test('owner.reservations-board')
+            ->call('inspectReservation', $reservation->id)
+            ->assertSee('Partial (Downpayment)')
+            ->assertSee('Paid (Downpayment)')
+            ->assertSee('Remaining Balance')
             ->call('confirmReservation', $reservation->id)
             ->assertHasNoErrors();
 

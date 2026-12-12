@@ -1870,8 +1870,8 @@ new class extends Component
     </section>
 
     <!-- MODAL 1: INSTANT START WALK-IN TIMER -->
-    <div x-cloak x-show="walkInModal" class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4">
-        <div @click.outside="walkInModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+    <div x-cloak x-show="walkInModal" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4">
+        <div @click.outside="walkInModal = false" class="my-auto max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-sage bg-canvas p-6 shadow-sm">
             <h3 class="text-base font-semibold text-forest">Start Walk-In — <span x-text="walkInTableName"></span></h3>
             <p class="mt-1 text-xs text-charcoal/60">Opens a live prorated timer and a linked Table Tab for F&B orders.</p>
 
@@ -1912,9 +1912,9 @@ new class extends Component
         x-cloak
         x-show="transferModal"
         x-on:table-transferred.window="transferModal = false"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4"
+        class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4"
     >
-        <div @click.outside="transferModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+        <div @click.outside="transferModal = false" class="my-auto max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-sage bg-canvas p-6 shadow-sm">
             <h3 class="text-base font-semibold text-forest">Transfer Active Table Session</h3>
             <p class="mt-1 text-xs text-charcoal/60">
                 Closes the current segment at its snapshotted rate and immediately opens a new segment on the destination table (zero erasures).
@@ -1961,9 +1961,9 @@ new class extends Component
         x-show="counterModal"
         x-data="{ submittingCounter: false }"
         x-on:counter-tab-opened.window="counterModal = false; counterName = ''; submittingCounter = false"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-charcoal/40 p-4"
+        class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4"
     >
-        <div @click.outside="counterModal = false" class="w-full max-w-md rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+        <div @click.outside="counterModal = false" class="my-auto max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-sage bg-canvas p-6 shadow-sm">
             <h3 class="text-base font-semibold text-forest">Open Standalone Counter Tab</h3>
             <p class="mt-1 text-xs text-charcoal/60">For walk-in diners, coffee orders, or bar guests without a billiard table.</p>
 
@@ -1991,7 +1991,7 @@ new class extends Component
     <!-- MODAL 4: INSTANT COMBINED CHECKOUT & OFFICIAL RECEIPT -->
     @if ($selectedTab && $billingPreview)
         <div x-cloak x-show="checkoutModal" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/40 p-4">
-            <div @click.outside="checkoutModal = false" class="my-8 w-full max-w-lg rounded-lg border border-sage bg-canvas p-6 shadow-sm">
+            <div @click.outside="checkoutModal = false" class="my-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-sage bg-canvas p-6 shadow-sm">
                 <div class="flex items-start justify-between">
                     <div>
                         <h3 class="text-lg font-semibold text-forest">Combined Checkout — {{ $selectedTab->customer_name }}</h3>
@@ -2184,7 +2184,7 @@ new class extends Component
 
     <!-- MODAL 5: DRINK CUSTOMIZATION & 1-SHOT ADD-ON MODAL -->
     <div x-cloak x-show="customizeModal" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-charcoal/45 p-4">
-        <div @click.outside="customizeModal = false" class="my-8 w-full max-w-md rounded-lg border border-sage bg-canvas p-5 shadow-md">
+        <div @click.outside="customizeModal = false" class="my-auto max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-sage bg-canvas p-5 shadow-md">
             <div class="flex items-start justify-between gap-2 border-b border-sage pb-3">
                 <div>
                     <h3 class="text-base font-semibold text-forest" x-text="catalog[customItemId]?.name || 'Customize Drink'"></h3>

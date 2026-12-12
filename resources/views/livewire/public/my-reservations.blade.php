@@ -141,9 +141,24 @@ new class extends Component
                 @endforeach
             </div>
 
-            <div class="mt-4 flex items-center justify-between border-t border-sage pt-3 text-sm font-semibold tabular-nums">
-                <span>Total Amount</span>
-                <span class="text-forest">₱{{ number_format((float) $reservation->total_amount, 2) }}</span>
+            <div class="mt-4 space-y-1.5 border-t border-sage pt-3 text-sm font-semibold tabular-nums">
+                <div class="flex items-center justify-between">
+                    <span>Total Amount</span>
+                    <span class="text-forest">₱{{ number_format((float) $reservation->total_amount, 2) }}</span>
+                </div>
+                @if ((float) $reservation->prepaid_amount > 0 && (float) $reservation->prepaid_amount < (float) $reservation->total_amount)
+                    <div class="flex items-center justify-between text-xs font-medium">
+                        <span class="inline-flex items-center gap-1.5 text-charcoal/70">
+                            <span class="rounded-full border border-amber bg-amber/30 px-2 py-0.5 text-[10px] font-semibold text-charcoal">Partial</span>
+                            Paid (Downpayment)
+                        </span>
+                        <span class="text-forest">₱{{ number_format((float) $reservation->prepaid_amount, 2) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between text-xs font-semibold text-charcoal">
+                        <span>Remaining Balance (Pay at Venue)</span>
+                        <span>₱{{ number_format(max(0, (float) $reservation->total_amount - (float) $reservation->prepaid_amount), 2) }}</span>
+                    </div>
+                @endif
             </div>
 
             @if ($reservation->gcash_reference)
