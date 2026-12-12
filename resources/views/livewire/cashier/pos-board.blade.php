@@ -1457,11 +1457,13 @@ new class extends Component
                 </div>
 
                 <!-- Instant 0ms Category Filter Pills -->
-                <div class="mt-3.5 flex flex-wrap gap-1.5">
+                <div wire:ignore class="mt-3.5 flex flex-wrap gap-1.5">
                     <button
                         type="button"
+                        wire:key="pos-cat-all"
                         @click="activeCat = null"
-                        :class="activeCat === null ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                        :style="activeCat === null ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
+                        :class="activeCat === null ? 'shadow-sm' : 'border border-sage hover:border-pine'"
                         class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
                         All Items
@@ -1469,8 +1471,10 @@ new class extends Component
                     @foreach ($categories as $category)
                         <button
                             type="button"
+                            wire:key="pos-cat-{{ $category->id }}"
                             @click="activeCat = {{ $category->id }}"
-                            :class="activeCat === {{ $category->id }} ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                            :style="activeCat === {{ $category->id }} ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
+                            :class="activeCat === {{ $category->id }} ? 'shadow-sm' : 'border border-sage hover:border-pine'"
                             class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                         >
                             {{ $category->name }}
@@ -1478,8 +1482,10 @@ new class extends Component
                     @endforeach
                     <button
                         type="button"
+                        wire:key="pos-cat-bucket"
                         @click="activeCat = 'bucket'; bucketPriceFilter = null"
-                        :class="activeCat === 'bucket' ? 'bg-forest text-white shadow-sm' : 'border border-lime bg-lime/15 text-forest hover:bg-lime/25'"
+                        :style="activeCat === 'bucket' ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ecfccb;color:#1b4332;'"
+                        :class="activeCat === 'bucket' ? 'shadow-sm' : 'border border-lime hover:bg-lime/25'"
                         class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                     >
                         Bucket (6 = −₱20)
@@ -1487,13 +1493,14 @@ new class extends Component
                 </div>
 
                 <!-- Bucket Mix & Match Same-Price Filter -->
-                <div x-cloak x-show="activeCat === 'bucket'" class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime bg-lime/10 px-3 py-2 text-xs">
+                <div wire:ignore x-cloak x-show="activeCat === 'bucket'" class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-lime bg-lime/10 px-3 py-2 text-xs">
                     <div class="flex flex-wrap items-center gap-1.5">
                         <span class="font-semibold text-forest">Bucket Price:</span>
                         <button
                             type="button"
                             @click="bucketPriceFilter = null"
-                            :class="activeBucketPrice() === null ? 'bg-forest text-white' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                            :style="activeBucketPrice() === null ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
+                            :class="activeBucketPrice() === null ? '' : 'border border-sage hover:border-pine'"
                             class="rounded px-2.5 py-1 text-[11px] font-medium transition"
                         >
                             All
@@ -1502,7 +1509,8 @@ new class extends Component
                             <button
                                 type="button"
                                 @click="bucketPriceFilter = bp"
-                                :class="activeBucketPrice() === bp ? 'bg-forest text-white' : 'border border-sage bg-white text-charcoal/80 hover:border-pine'"
+                                :style="activeBucketPrice() === bp ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
+                                :class="activeBucketPrice() === bp ? '' : 'border border-sage hover:border-pine'"
                                 class="rounded px-2.5 py-1 text-[11px] font-semibold tabular-nums transition"
                                 x-text="formatPeso(bp)"
                             ></button>
@@ -1514,7 +1522,7 @@ new class extends Component
                 </div>
 
                 <!-- Hot / Cold Drink Filter -->
-                <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <div wire:ignore class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                     <span class="font-medium text-charcoal/55">Drink Temp:</span>
                     @foreach (['all' => 'All', 'hot' => 'Hot Drinks', 'cold' => 'Cold Drinks'] as $tKey => $tLabel)
                         <button
