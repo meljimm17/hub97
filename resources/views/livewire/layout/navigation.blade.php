@@ -57,6 +57,7 @@ new class extends Component
         $cashierLinks = [
             ['label' => 'POS', 'route' => 'cashier.pos', 'active' => 'cashier.pos', 'icon' => 'pos', 'badge' => null],
             ['label' => 'Table Matrix', 'route' => 'cashier.matrix', 'active' => 'cashier.matrix', 'icon' => 'grid', 'badge' => null],
+            ['label' => 'Reservations', 'route' => 'cashier.reservations', 'active' => 'cashier.reservations*', 'icon' => 'calendar', 'badge' => $pendingRes > 0 ? (string) $pendingRes : null],
             ['label' => 'Inventory / Stock', 'route' => 'cashier.stock', 'active' => 'cashier.stock', 'icon' => 'box', 'badge' => $lowStock > 0 ? (string) $lowStock : null],
             ['label' => 'Customer', 'route' => 'cashier.receipts.index', 'active' => 'cashier.receipts.*', 'icon' => 'receipt', 'badge' => null],
         ];

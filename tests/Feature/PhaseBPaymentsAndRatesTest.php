@@ -228,4 +228,42 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $transferred = $sessionService->transferTable($session, $table2, $cashier, now: $tStart->addMinutes(10));
         $this->assertSame($table2->id, $transferred->activeSegment?->billiard_table_id);
     }
+
+    public function test_cashier_can_inspect_and_verify_reservations_and_view_proof(): void
+    {
+        Storage::fake('payment-proofs');
+
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $tomorrow = CarbonImmutable::tomorrow(config('app.timezone'))->toDateString();
+
+        Volt::test('public.reservation-flow')
+            ->call('continueToDetails', [
+                ['billiard_table_id' => $table1->id, 'shift_date' => $tomorrow, 'slot_hour' => 19],
+            ])
+            ->set('customerName', 'Lara Bautista')
+            ->set('customerMobile', '09178889900')
+            ->set('customerEmail', 'lara@gmail.com')
+            ->call('submitDetails')
+            ->set('gcashReference', '8888777766665')
+            ->set('paymentScreenshot', UploadedFile::fake()->image('proof.jpg', 400, 600))
+            ->call('submitPayment')
+            ->assertHasNoErrors();
+
+        $reservation = Reservation::query()->firstOrFail();
+
+        $cashier = User::factory()->cashier()->create();
+        $this->actingAs($cashier);
+
+        $this->get(route('cashier.reservations'))->assertOk();
+        $this->get(route('cashier.reservations.proof', $reservation))->assertOk();
+        $this->get(route('owner.reservations.proof', $reservation))->assertForbidden();
+
+        Volt::test('owner.reservations-board')
+            ->call('inspectReservation', $reservation->id)
+            ->assertSee($reservation->code)
+            ->call('confirmReservation', $reservation->id)
+            ->assertHasNoErrors();
+
+        $this->assertSame(ReservationStatus::Confirmed, $reservation->fresh()->status);
+    }
 }

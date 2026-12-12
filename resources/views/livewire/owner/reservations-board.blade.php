@@ -11,7 +11,7 @@ new class extends Component
 {
     public function boot(): void
     {
-        abort_unless(auth()->user()?->hasRole('owner'), 403);
+        abort_unless(auth()->user()?->hasRole('owner', 'cashier'), 403);
     }
 
     public ?int $rejectingId = null;
@@ -347,12 +347,17 @@ new class extends Component
                 </div>
 
                 <!-- Submitted Payment Screenshot -->
+                @php
+                    $proofUrl = auth()->user()?->isOwner()
+                        ? route('owner.reservations.proof', $inspecting)
+                        : route('cashier.reservations.proof', $inspecting);
+                @endphp
                 <div class="mt-4">
                     <div class="flex items-center justify-between text-xs">
                         <span class="font-semibold text-charcoal">Submitted Payment Screenshot</span>
                         @if ($inspecting->payment_proof_path)
                             <a
-                                href="{{ route('owner.reservations.proof', $inspecting) }}"
+                                href="{{ $proofUrl }}"
                                 target="_blank"
                                 class="font-medium text-pine hover:underline"
                             >Open Full Size ↗</a>
@@ -362,7 +367,7 @@ new class extends Component
                     @if ($inspecting->payment_proof_path)
                         <div class="mt-2 overflow-hidden rounded-lg border border-sage bg-white">
                             <img
-                                src="{{ route('owner.reservations.proof', $inspecting) }}"
+                                src="{{ $proofUrl }}"
                                 alt="Payment Screenshot for {{ $inspecting->code }}"
                                 class="max-h-72 w-full object-contain"
                             >

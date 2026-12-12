@@ -3,6 +3,7 @@
 use App\Http\Controllers\Cashier\MatrixController;
 use App\Http\Controllers\Cashier\PosController;
 use App\Http\Controllers\Cashier\ReceiptController;
+use App\Http\Controllers\Cashier\ReservationController as CashierReservationController;
 use App\Http\Controllers\Cashier\StockController;
 use App\Http\Controllers\DashboardRedirectController;
 use App\Http\Controllers\HomeController;
@@ -49,6 +50,8 @@ Route::middleware(['auth', 'role:owner'])->prefix('owner')->name('owner.')->grou
 Route::middleware(['auth', 'role:cashier,owner'])->prefix('cashier')->name('cashier.')->group(function () {
     Route::get('pos', [PosController::class, 'index'])->name('pos');
     Route::get('matrix', [MatrixController::class, 'index'])->name('matrix');
+    Route::get('reservations', [CashierReservationController::class, 'index'])->name('reservations');
+    Route::get('reservations/{reservation}/proof', [CashierReservationController::class, 'proof'])->name('reservations.proof');
     Route::get('stock', [StockController::class, 'index'])->name('stock');
     Route::get('receipts', [ReceiptController::class, 'index'])->name('receipts.index');
     Route::get('receipts/{receipt}', [ReceiptController::class, 'show'])->name('receipts.show');
