@@ -1484,12 +1484,9 @@ new class extends Component
                         >
                             <option value="">All Categories</option>
                             @foreach ($categories as $category)
-                                <option
-                                    value="{{ $category->id }}"
-                                    x-show="primaryTab === 'all' || primaryTab === '{{ $category->station->value }}'"
-                                >
-                                    {{ $category->name }}
-                                </option>
+                                <template x-if="primaryTab === 'all' || primaryTab === '{{ $category->station->value }}'">
+                                    <option value="{{ $category->id }}">{{ $category->name }}</option>
+                                </template>
                             @endforeach
                         </select>
                     </div>
@@ -1516,8 +1513,8 @@ new class extends Component
                             type="button"
                             wire:key="pos-primary-{{ $pKey }}"
                             @click="primaryTab = '{{ $pKey }}'; activeCat = null; bucketPriceFilter = null"
-                            :style="primaryTab === '{{ $pKey }}' ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
-                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition"
+                            :class="primaryTab === '{{ $pKey }}' ? '!bg-[#1B4332] !text-white !border-[#1B4332]' : '!bg-[#FFFDF5] !text-[#1F2937] !border-[#D9D0B8] hover:!border-pine'"
+                            class="touch-manipulation inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold shadow-sm transition"
                         >
                             <x-menu-category-icon :type="$pKey" />
                             <span>{{ $pLabel }} ({{ $posCounts[$pKey] }})</span>
@@ -1536,8 +1533,8 @@ new class extends Component
                         type="button"
                         wire:key="pos-subcat-all"
                         @click="activeCat = null"
-                        :style="(activeCat === null || activeCat === '') ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
-                        class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+                        :class="(activeCat === null || activeCat === '') ? '!bg-[#1B4332] !text-white !border-[#1B4332]' : '!bg-[#FFFDF5] !text-[#1F2937] !border-[#D9D0B8] hover:!border-pine'"
+                        class="touch-manipulation inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
                     >
                         <x-menu-category-icon type="all" />
                         <span>All</span>
@@ -1548,8 +1545,8 @@ new class extends Component
                             wire:key="pos-cat-{{ $category->id }}"
                             x-show="primaryTab === 'all' || primaryTab === '{{ $category->station->value }}'"
                             @click="activeCat = {{ $category->id }}"
-                            :style="Number(activeCat) === {{ $category->id }} ? 'background-color:#1B4332;color:#FFFFFF;border-color:#1B4332;touch-action:manipulation;' : 'background-color:#FFFDF5;color:#1F2937;border-color:#D9D0B8;touch-action:manipulation;'"
-                            class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+                            :class="Number(activeCat) === {{ $category->id }} ? '!bg-[#1B4332] !text-white !border-[#1B4332]' : '!bg-[#FFFDF5] !text-[#1F2937] !border-[#D9D0B8] hover:!border-pine'"
+                            class="touch-manipulation inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
                         >
                             <x-menu-category-icon :name="$category->name" />
                             <span>{{ $category->name }}</span>
