@@ -1486,26 +1486,27 @@ new class extends Component
                         :class="activeCat === null ? 'shadow-sm' : 'border border-sage hover:border-pine'"
                         class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
-                        <span>🍽️</span>
+                        <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
                         <span>All Items</span>
                     </button>
                     @foreach ($categories as $category)
                         @php
                             $catKey = strtolower($category->name);
-                            $catIcon = match (true) {
-                                str_contains($catKey, 'chicken') => '🍗',
-                                str_contains($catKey, 'fish') => '🐟',
-                                str_contains($catKey, 'pork') => '🥓',
-                                str_contains($catKey, 'beef') => '🥩',
-                                str_contains($catKey, 'soup') => '🍲',
-                                str_contains($catKey, 'vegetable') => '🥗',
-                                str_contains($catKey, 'value') => '🍱',
-                                str_contains($catKey, 'pulutan') => '🍢',
-                                str_contains($catKey, 'coffee') => '☕',
-                                str_contains($catKey, 'one shot') => '🥃',
-                                str_contains($catKey, 'whisky') || str_contains($catKey, 'scotch') || str_contains($catKey, 'bourbon') => '🍾',
-                                str_contains($catKey, 'alcohol') || str_contains($catKey, 'bar') => '🍺',
-                                default => '🍴',
+                            $iconKey = match (true) {
+                                str_contains($catKey, 'chicken') => 'chicken',
+                                str_contains($catKey, 'fish') => 'fish',
+                                str_contains($catKey, 'pork') || str_contains($catKey, 'beef') => 'meat',
+                                str_contains($catKey, 'soup') => 'soup',
+                                str_contains($catKey, 'vegetable') => 'veg',
+                                str_contains($catKey, 'value') => 'meal',
+                                str_contains($catKey, 'pulutan') => 'snack',
+                                str_contains($catKey, 'coffee') => 'coffee',
+                                str_contains($catKey, 'one shot') => 'shot',
+                                str_contains($catKey, 'whisky') || str_contains($catKey, 'scotch') || str_contains($catKey, 'bourbon') => 'bottle',
+                                str_contains($catKey, 'alcohol') || str_contains($catKey, 'bar') => 'drink',
+                                default => 'food',
                             };
                         @endphp
                         <button
@@ -1516,7 +1517,25 @@ new class extends Component
                             :class="activeCat === {{ $category->id }} ? 'shadow-sm' : 'border border-sage hover:border-pine'"
                             class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                         >
-                            <span>{{ $catIcon }}</span>
+                            @if ($iconKey === 'coffee')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 10h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5v-5zm12 1h2a2 2 0 010 4h-2M7 6c0-1 1-1.5 1-2.5M11 6c0-1 1-1.5 1-2.5" /></svg>
+                            @elseif ($iconKey === 'shot')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 5h10l-1.5 14h-7L7 5zm1.5 5h7" /></svg>
+                            @elseif ($iconKey === 'bottle')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 3h4v3l2 3v11a1 1 0 01-1 1H9a1 1 0 01-1-1V9l2-3V3z" /></svg>
+                            @elseif ($iconKey === 'drink')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
+                            @elseif ($iconKey === 'veg')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 19c7 0 13-6 14-14-8 1-14 7-14 14zm0 0l7-7" /></svg>
+                            @elseif ($iconKey === 'soup')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12h16a8 8 0 01-16 0zm4-5c0-1 1-1.5 1-2.5M12 7c0-1 1-1.5 1-2.5M16 7c0-1 1-1.5 1-2.5" /></svg>
+                            @elseif ($iconKey === 'fish')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12c3.5-4 8.5-5 13-2l5-3v10l-5-3c-4.5 3-9.5 2-13-2z" /></svg>
+                            @elseif ($iconKey === 'meal' || $iconKey === 'snack')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16v10a2 2 0 01-2 2H6a2 2 0 01-2-2V7zm8 0v12M4 13h8" /></svg>
+                            @else
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
+                            @endif
                             <span>{{ $category->name }}</span>
                         </button>
                     @endforeach
@@ -1528,7 +1547,9 @@ new class extends Component
                         :class="activeCat === 'bucket' ? 'shadow-sm' : 'border border-lime hover:bg-lime/25'"
                         class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                     >
-                        <span>🪣</span>
+                        <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M5 9h14l-1.5 10a1 1 0 01-1 .85H7.5a1 1 0 01-1-.85L5 9zm2 0a5 5 0 0110 0" />
+                        </svg>
                         <span>Bucket (6 = −₱20)</span>
                     </button>
                 </div>
