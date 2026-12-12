@@ -1484,20 +1484,40 @@ new class extends Component
                         @click="activeCat = null"
                         :style="activeCat === null ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
                         :class="activeCat === null ? 'shadow-sm' : 'border border-sage hover:border-pine'"
-                        class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                        class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
-                        All Items
+                        <span>🍽️</span>
+                        <span>All Items</span>
                     </button>
                     @foreach ($categories as $category)
+                        @php
+                            $catKey = strtolower($category->name);
+                            $catIcon = match (true) {
+                                str_contains($catKey, 'chicken') => '🍗',
+                                str_contains($catKey, 'fish') => '🐟',
+                                str_contains($catKey, 'pork') => '🥓',
+                                str_contains($catKey, 'beef') => '🥩',
+                                str_contains($catKey, 'soup') => '🍲',
+                                str_contains($catKey, 'vegetable') => '🥗',
+                                str_contains($catKey, 'value') => '🍱',
+                                str_contains($catKey, 'pulutan') => '🍢',
+                                str_contains($catKey, 'coffee') => '☕',
+                                str_contains($catKey, 'one shot') => '🥃',
+                                str_contains($catKey, 'whisky') || str_contains($catKey, 'scotch') || str_contains($catKey, 'bourbon') => '🍾',
+                                str_contains($catKey, 'alcohol') || str_contains($catKey, 'bar') => '🍺',
+                                default => '🍴',
+                            };
+                        @endphp
                         <button
                             type="button"
                             wire:key="pos-cat-{{ $category->id }}"
                             @click="activeCat = {{ $category->id }}"
                             :style="activeCat === {{ $category->id }} ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ffffff;color:#1f2937;'"
                             :class="activeCat === {{ $category->id }} ? 'shadow-sm' : 'border border-sage hover:border-pine'"
-                            class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                            class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition"
                         >
-                            {{ $category->name }}
+                            <span>{{ $catIcon }}</span>
+                            <span>{{ $category->name }}</span>
                         </button>
                     @endforeach
                     <button
@@ -1506,9 +1526,10 @@ new class extends Component
                         @click="activeCat = 'bucket'; bucketPriceFilter = null"
                         :style="activeCat === 'bucket' ? 'background-color:#1b4332;color:#ffffff;border-color:#1b4332;' : 'background-color:#ecfccb;color:#1b4332;'"
                         :class="activeCat === 'bucket' ? 'shadow-sm' : 'border border-lime hover:bg-lime/25'"
-                        class="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                        class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition"
                     >
-                        Bucket (6 = −₱20)
+                        <span>🪣</span>
+                        <span>Bucket (6 = −₱20)</span>
                     </button>
                 </div>
 
