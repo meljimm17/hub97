@@ -107,6 +107,8 @@ new class extends Component
 
     public string $invFilter = 'all';
 
+    public string $menuFilter = 'all';
+
     /** @var list<string> */
     public array $invCategoryTags = [];
 
@@ -759,11 +761,33 @@ new class extends Component
             default => $inventoryItems,
         };
 
+        $menuCounts = [
+            'all' => $menuItems->count(),
+            'kitchen' => $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Kitchen)->count(),
+            'bar' => $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Bar)->count(),
+            'bucket' => $menuItems->filter(fn (MenuItem $m) => (bool) $m->is_bucket_eligible)->count(),
+        ];
+        foreach ($categories as $cat) {
+            $menuCounts['cat_'.$cat->id] = $menuItems->where('menu_category_id', $cat->id)->count();
+        }
+
+        if ($this->menuFilter === 'kitchen') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Kitchen)->values();
+        } elseif ($this->menuFilter === 'bar') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => $m->category?->station === Station::Bar)->values();
+        } elseif ($this->menuFilter === 'bucket') {
+            $menuItems = $menuItems->filter(fn (MenuItem $m) => (bool) $m->is_bucket_eligible)->values();
+        } elseif (str_starts_with($this->menuFilter, 'cat_')) {
+            $catId = (int) substr($this->menuFilter, 4);
+            $menuItems = $menuItems->where('menu_category_id', $catId)->values();
+        }
+
         return [
             'tables' => $tables,
             'categories' => $categories,
             'isAlcoholicMenuCategory' => $isAlcoholicMenuCategory,
             'menuItems' => $menuItems,
+            'menuCounts' => $menuCounts,
             'inventoryItems' => $inventoryItems,
             'invCounts' => $invCounts,
             'recipeIngredients' => $recipeIngredients,
@@ -954,7 +978,88 @@ new class extends Component
                 </form>
             </div>
 
-            <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm lg:col-span-7">
+            <div class="space-y-3 lg:col-span-7">
+                <div class="flex flex-wrap gap-1.5">
+                    @foreach ([
+                        'all' => ['label' => 'All Items', 'icon' => 'all'],
+                        'kitchen' => ['label' => 'Kitchen', 'icon' => 'food'],
+                        'bar' => ['label' => 'Bar & Café', 'icon' => 'drink'],
+                        'bucket' => ['label' => 'Bucket Eligible', 'icon' => 'bucket'],
+                    ] as $mKey => $mMeta)
+                        <button
+                            type="button"
+                            wire:click="$set('menuFilter', '{{ $mKey }}')"
+                            @class([
+                                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                                'bg-forest text-white shadow-sm' => $menuFilter === $mKey,
+                                'border border-sage bg-white text-charcoal/80 hover:border-pine' => $menuFilter !== $mKey,
+                            ])
+                        >
+                            @if ($mMeta['icon'] === 'all')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
+                            @elseif ($mMeta['icon'] === 'drink')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
+                            @elseif ($mMeta['icon'] === 'bucket')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 9h14l-1.5 10a1 1 0 01-1 .85H7.5a1 1 0 01-1-.85L5 9zm2 0a5 5 0 0110 0" /></svg>
+                            @else
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
+                            @endif
+                            <span>{{ $mMeta['label'] }} ({{ $menuCounts[$mKey] ?? 0 }})</span>
+                        </button>
+                    @endforeach
+                    @foreach ($categories as $cat)
+                        @php
+                            $cKey = 'cat_'.$cat->id;
+                            $cCount = $menuCounts[$cKey] ?? 0;
+                            $cLower = strtolower($cat->name);
+                            $cIcon = match (true) {
+                                str_contains($cLower, 'coffee') => 'coffee',
+                                str_contains($cLower, 'one shot') => 'shot',
+                                str_contains($cLower, 'whisky') || str_contains($cLower, 'scotch') || str_contains($cLower, 'bourbon') => 'bottle',
+                                str_contains($cLower, 'alcohol') || str_contains($cLower, 'bar') => 'drink',
+                                str_contains($cLower, 'vegetable') => 'veg',
+                                str_contains($cLower, 'soup') => 'soup',
+                                str_contains($cLower, 'fish') => 'fish',
+                                str_contains($cLower, 'value') || str_contains($cLower, 'pulutan') => 'meal',
+                                default => 'food',
+                            };
+                        @endphp
+                        @if ($cCount > 0)
+                            <button
+                                type="button"
+                                wire:click="$set('menuFilter', '{{ $cKey }}')"
+                                @class([
+                                    'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition',
+                                    'bg-forest text-white shadow-sm' => $menuFilter === $cKey,
+                                    'border border-sage bg-white text-charcoal/80 hover:border-pine' => $menuFilter !== $cKey,
+                                ])
+                            >
+                                @if ($cIcon === 'coffee')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 10h12v5a5 5 0 01-5 5H9a5 5 0 01-5-5v-5zm12 1h2a2 2 0 010 4h-2" /></svg>
+                                @elseif ($cIcon === 'shot')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 5h10l-1.5 14h-7L7 5zm1.5 5h7" /></svg>
+                                @elseif ($cIcon === 'bottle')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 3h4v3l2 3v11a1 1 0 01-1 1H9a1 1 0 01-1-1V9l2-3V3z" /></svg>
+                                @elseif ($cIcon === 'drink')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
+                                @elseif ($cIcon === 'veg')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 19c7 0 13-6 14-14-8 1-14 7-14 14zm0 0l7-7" /></svg>
+                                @elseif ($cIcon === 'soup')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12h16a8 8 0 01-16 0z" /></svg>
+                                @elseif ($cIcon === 'fish')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 12c3.5-4 8.5-5 13-2l5-3v10l-5-3c-4.5 3-9.5 2-13-2z" /></svg>
+                                @elseif ($cIcon === 'meal')
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16v10a2 2 0 01-2 2H6a2 2 0 01-2-2V7zm8 0v12M4 13h8" /></svg>
+                                @else
+                                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
+                                @endif
+                                <span>{{ $cat->name }} ({{ $cCount }})</span>
+                            </button>
+                        @endif
+                    @endforeach
+                </div>
+
+                <div class="overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-sage text-xs">
                         <thead class="bg-surface/80">
@@ -1015,6 +1120,7 @@ new class extends Component
                             @endforelse
                         </tbody>
                     </table>
+                </div>
                 </div>
             </div>
         </div>
@@ -1099,22 +1205,33 @@ new class extends Component
             <div class="space-y-3 lg:col-span-8">
                 <div class="flex flex-wrap gap-1.5">
                     @foreach ([
-                        'all' => 'All Items',
-                        'kitchen_raw' => 'Kitchen · Raw Ingredients',
-                        'bar_raw' => 'Bar & Café · Raw Ingredients',
-                        'billiards_equipment' => 'Billiard Equipment',
-                        'supplies' => 'Operational Supplies',
-                    ] as $fKey => $fLabel)
+                        'all' => ['label' => 'All Items', 'icon' => 'all'],
+                        'kitchen_raw' => ['label' => 'Kitchen · Raw Ingredients', 'icon' => 'food'],
+                        'bar_raw' => ['label' => 'Bar & Café · Raw Ingredients', 'icon' => 'drink'],
+                        'billiards_equipment' => ['label' => 'Billiard Equipment', 'icon' => 'billiards'],
+                        'supplies' => ['label' => 'Operational Supplies', 'icon' => 'supply'],
+                    ] as $fKey => $fMeta)
                         <button
                             type="button"
                             wire:click="$set('invFilter', '{{ $fKey }}')"
                             @class([
-                                'rounded-lg px-3 py-1.5 text-xs font-medium transition',
+                                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition',
                                 'bg-forest text-white shadow-sm' => $invFilter === $fKey,
                                 'border border-sage bg-white text-charcoal/80 hover:border-pine' => $invFilter !== $fKey,
                             ])
                         >
-                            {{ $fLabel }} ({{ $invCounts[$fKey] ?? 0 }})
+                            @if ($fMeta['icon'] === 'all')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
+                            @elseif ($fMeta['icon'] === 'food')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 4v7a2 2 0 002 2h0v7m-2-9V4m4 0v7m4-7v16m0-9h2a2 2 0 002-2V4" /></svg>
+                            @elseif ($fMeta['icon'] === 'drink')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 5h10v11a3 3 0 01-3 3H9a3 3 0 01-3-3V5zm10 3h2a2 2 0 012 2v3a2 2 0 01-2 2h-2" /></svg>
+                            @elseif ($fMeta['icon'] === 'billiards')
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3" /></svg>
+                            @else
+                                <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
+                            @endif
+                            <span>{{ $fMeta['label'] }} ({{ $invCounts[$fKey] ?? 0 }})</span>
                         </button>
                     @endforeach
                 </div>
