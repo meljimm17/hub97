@@ -67,27 +67,12 @@ new class extends Component
             ->first();
 
         $this->drinkCategoryId = $firstBarCat?->id;
-
-        $firstBarIng = InventoryItem::query()
-            ->where('is_archived', false)
-            ->where('station', Station::Bar->value)
-            ->orderBy('name')
-            ->first();
-
-        $this->recipeRows = [
-            ['inventory_item_id' => $firstBarIng?->id ?? '', 'quantity' => '18'],
-        ];
+        $this->recipeRows = [];
     }
 
     public function addRecipeRow(): void
     {
-        $firstBarIng = InventoryItem::query()
-            ->where('is_archived', false)
-            ->where('station', Station::Bar->value)
-            ->orderBy('name')
-            ->first();
-
-        $this->recipeRows[] = ['inventory_item_id' => $firstBarIng?->id ?? '', 'quantity' => '15'];
+        $this->recipeRows[] = ['inventory_item_id' => '', 'quantity' => ''];
     }
 
     public function removeRecipeRow(int $index): void
@@ -281,8 +266,8 @@ new class extends Component
             'drinkDescription' => ['nullable', 'string', 'max:255'],
         ];
 
-        if (! $isAlcoholic) {
-            $rules['recipeRows'] = ['required', 'array', 'min:1'];
+        if (! $isAlcoholic && $this->recipeRows !== []) {
+            $rules['recipeRows'] = ['array'];
             $rules['recipeRows.*.inventory_item_id'] = ['required', 'exists:inventory_items,id'];
             $rules['recipeRows.*.quantity'] = ['required', 'numeric', 'gt:0'];
         }
@@ -301,7 +286,7 @@ new class extends Component
                 'sort_order' => $nextSort,
             ]);
 
-            if (! $isAlcoholic) {
+            if (! $isAlcoholic && ! empty($validated['recipeRows'])) {
                 foreach ($validated['recipeRows'] as $row) {
                     MenuIngredient::query()->updateOrCreate(
                         [
@@ -326,6 +311,7 @@ new class extends Component
         $this->drinkName = '';
         $this->drinkPrice = '';
         $this->drinkDescription = '';
+        $this->recipeRows = [];
         $this->flashBanner = $isAlcoholic
             ? "Added \"{$menuItem->name}\" to Alcoholic Drinks. Ready on Cashier POS!"
             : "Created \"{$menuItem->name}\" with auto-deducting ingredients. Ready on Cashier POS!";
@@ -701,11 +687,11 @@ new class extends Component
                 </div>
             @endif
 
-            <form wire:submit="saveCoffeeRecipe" class="mt-4 space-y-3">
+            <form wire:submit="saveCoffeeRecipe" novalidate class="mt-4 space-y-3">
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <x-input-label value="Bar Category" />
-                        <select wire:model.live="drinkCategoryId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine" required>
+                        <select wire:model.live="drinkCategoryId" class="mt-1 block w-full rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
                             @foreach ($barCategories as $cat)
                                 <option value="{{ $cat->id }}">{{ $cat->name }}</option>
                             @endforeach
@@ -713,14 +699,14 @@ new class extends Component
                     </div>
                     <div>
                         <x-input-label value="Price (₱)" />
-                        <x-text-input wire:model="drinkPrice" type="number" step="0.01" min="1" placeholder="155.00" class="mt-1 block w-full text-xs tabular-nums" required />
+                        <x-text-input wire:model="drinkPrice" type="number" step="0.01" placeholder="155.00" class="mt-1 block w-full text-xs tabular-nums" />
                         <x-input-error :messages="$errors->get('drinkPrice')" class="mt-1" />
                     </div>
                 </div>
 
                 <div>
                     <x-input-label value="Drink / Coffee Name" />
-                    <x-text-input wire:model="drinkName" type="text" placeholder="e.g. Iced Vanilla Latte" class="mt-1 block w-full text-xs" required />
+                    <x-text-input wire:model="drinkName" type="text" placeholder="e.g. Iced Vanilla Latte" class="mt-1 block w-full text-xs" />
                     <x-input-error :messages="$errors->get('drinkName')" class="mt-1" />
                 </div>
 
@@ -737,9 +723,10 @@ new class extends Component
                         </div>
 
                         <div class="mt-2 space-y-2">
-                            @foreach ($recipeRows as $idx => $row)
+                            @forelse ($recipeRows as $idx => $row)
                                 <div class="flex items-center gap-2">
                                     <select wire:model="recipeRows.{{ $idx }}.inventory_item_id" class="flex-1 rounded-lg border-sage bg-white text-xs text-charcoal">
+                                        <option value="">-- Select Ingredient --</option>
                                         @foreach ($barIngredients as $ing)
                                             <option value="{{ $ing->id }}">{{ $ing->name }} ({{ $ing->unit }})</option>
                                         @endforeach
@@ -747,16 +734,17 @@ new class extends Component
                                     <input
                                         type="number"
                                         step="0.001"
-                                        min="0.001"
                                         wire:model="recipeRows.{{ $idx }}.quantity"
                                         placeholder="Qty"
                                         class="w-24 rounded-lg border-sage bg-white px-2.5 py-1.5 text-right text-xs tabular-nums"
                                     >
-                                    @if (count($recipeRows) > 1)
-                                        <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-red-700 hover:underline">✕</button>
-                                    @endif
+                                    <button type="button" wire:click="removeRecipeRow({{ $idx }})" class="text-xs text-red-700 hover:underline">✕</button>
                                 </div>
-                            @endforeach
+                            @empty
+                                <p class="rounded-lg border border-dashed border-sage bg-white/60 px-3 py-2 text-[11px] text-charcoal/60">
+                                    No ingredients linked yet. Click <strong>+ Add Ingredient</strong> to link stock items.
+                                </p>
+                            @endforelse
                         </div>
                         <x-input-error :messages="$errors->get('recipeRows')" class="mt-1" />
                     </div>
