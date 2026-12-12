@@ -741,22 +741,22 @@ new class extends Component
                 @endif
             </div>
 
-            <form wire:submit="submitDetails" class="mt-5 space-y-4">
+            <form wire:submit="submitDetails" novalidate class="mt-5 space-y-4">
                 <div>
                     <x-input-label for="cust_name" value="Full Name" />
-                    <x-text-input id="cust_name" wire:model="customerName" type="text" class="mt-1 block w-full text-sm" placeholder="Juan Dela Cruz" required autofocus />
+                    <x-text-input id="cust_name" wire:model="customerName" type="text" class="mt-1 block w-full text-sm" placeholder="Juan Dela Cruz" autofocus />
                     <x-input-error :messages="$errors->get('customerName')" class="mt-1" />
                 </div>
 
                 <div>
                     <x-input-label for="cust_mobile" value="Mobile Number (PH)" />
-                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-sm" placeholder="0917 123 4567" required />
+                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-sm" placeholder="0917 123 4567" />
                     <x-input-error :messages="$errors->get('customerMobile')" class="mt-1" />
                 </div>
 
                 <div>
                     <x-input-label for="cust_email" value="Gmail Address" />
-                    <x-text-input id="cust_email" wire:model="customerEmail" type="email" inputmode="email" class="mt-1 block w-full text-sm" placeholder="juan.delacruz@gmail.com" required />
+                    <x-text-input id="cust_email" wire:model="customerEmail" type="email" inputmode="email" class="mt-1 block w-full text-sm" placeholder="juan.delacruz@gmail.com" />
                     <x-input-error :messages="$errors->get('customerEmail')" class="mt-1" />
                 </div>
 
@@ -912,7 +912,7 @@ new class extends Component
                 </div>
             </div>
 
-            <form wire:submit="submitPayment" class="mt-5 space-y-4">
+            <form wire:submit="submitPayment" novalidate class="mt-5 space-y-4">
                 @if ($errors->has('reservation') || $errors->has('gcash_reference'))
                     <div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
                         {{ $errors->first('reservation') ?: $errors->first('gcash_reference') }}
@@ -921,7 +921,7 @@ new class extends Component
 
                 <div>
                     <x-input-label for="gcash_ref" value="Payment Reference Number" />
-                    <x-text-input id="gcash_ref" wire:model="gcashReference" type="text" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 9012345678901" required />
+                    <x-text-input id="gcash_ref" wire:model="gcashReference" type="text" class="mt-1 block w-full text-sm tabular-nums" placeholder="e.g. 9012345678901" />
                     <x-input-error :messages="$errors->get('gcashReference')" class="mt-1" />
                 </div>
 
@@ -943,11 +943,8 @@ new class extends Component
                                 wire:model.live="downpaymentAmount"
                                 type="number"
                                 step="0.01"
-                                min="1"
-                                max="{{ $activeReservation->total_amount }}"
                                 class="mt-1 block w-full text-sm tabular-nums"
                                 placeholder="e.g. {{ number_format((float) $activeReservation->total_amount / 2, 2, '.', '') }}"
-                                required
                             />
                             <x-input-error :messages="$errors->get('downpaymentAmount')" class="mt-1" />
                             @php
@@ -1010,8 +1007,11 @@ new class extends Component
                         type="file"
                         x-on:change="handleFile($event)"
                         accept=".jpg,.jpeg,.png,.webp,.jfif,image/*"
-                        required
-                        class="mt-1 block w-full rounded-lg border border-sage bg-white p-2 text-xs text-charcoal"
+                        @class([
+                            'mt-1 block w-full rounded-lg border p-2 text-xs text-charcoal',
+                            'border-red-500 bg-red-50/40' => $errors->has('paymentScreenshot'),
+                            'border-sage bg-white' => ! $errors->has('paymentScreenshot'),
+                        ])
                     >
                     <div x-cloak x-show="uploading" class="mt-1 text-xs font-medium text-pine">
                         Optimizing &amp; uploading screenshot…

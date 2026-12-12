@@ -1875,10 +1875,11 @@ new class extends Component
             <h3 class="text-base font-semibold text-forest">Start Walk-In — <span x-text="walkInTableName"></span></h3>
             <p class="mt-1 text-xs text-charcoal/60">Opens a live prorated timer and a linked Table Tab for F&B orders.</p>
 
-            <form @submit.prevent="$wire.startWalkInQuick(walkInTableId, walkInGuest, walkInNote, walkInDuration === 'open' ? 1 : Number(walkInDuration), walkInDuration === 'open').then(() => { walkInModal = false })" class="mt-4 space-y-4">
+            <form novalidate @submit.prevent="$wire.startWalkInQuick(walkInTableId, walkInGuest, walkInNote, walkInDuration === 'open' ? 1 : Number(walkInDuration), walkInDuration === 'open').then(() => { walkInModal = false })" class="mt-4 space-y-4">
                 <div>
                     <x-input-label value="Customer / Group Name" />
-                    <x-text-input x-model="walkInGuest" type="text" class="mt-1 block w-full text-sm" required />
+                    <x-text-input x-model="walkInGuest" name="customer_name" type="text" class="mt-1 block w-full text-sm" />
+                    <x-input-error :messages="$errors->get('customer_name')" class="mt-1.5" />
                 </div>
 
                 <div>
@@ -1968,12 +1969,13 @@ new class extends Component
             <p class="mt-1 text-xs text-charcoal/60">For walk-in diners, coffee orders, or bar guests without a billiard table.</p>
 
             <form
+                novalidate
                 @submit.prevent="if (submittingCounter) return; submittingCounter = true; $wire.createCounterTabQuick(counterName).finally(() => { submittingCounter = false })"
                 class="mt-4 space-y-4"
             >
                 <div>
                     <x-input-label value="Customer Name / Counter Label" />
-                    <x-text-input x-model="counterName" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Counter #1 — Maria" required />
+                    <x-text-input x-model="counterName" name="customer_name" type="text" class="mt-1 block w-full text-sm" placeholder="e.g. Counter #1 — Maria" />
                     <x-input-error :messages="$errors->get('customer_name')" class="mt-2" />
                 </div>
 

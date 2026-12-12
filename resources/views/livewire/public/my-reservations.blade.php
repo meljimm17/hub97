@@ -71,7 +71,7 @@ new class extends Component
         <h1 class="mt-1 text-2xl font-semibold tracking-tight text-forest">My Reservation</h1>
         <p class="mt-1.5 text-sm text-charcoal/70">Enter either your Reservation ID (H97-XXXXXX) or the email / mobile number used during your reservation.</p>
 
-        <form wire:submit="search" class="mt-6 space-y-4">
+        <form wire:submit="search" novalidate class="mt-6 space-y-4">
             <div class="grid gap-4 sm:grid-cols-2">
                 <div>
                     <x-input-label for="res_code" value="Reservation ID (Optional)" />

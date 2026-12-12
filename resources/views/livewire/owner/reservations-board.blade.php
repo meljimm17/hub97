@@ -261,9 +261,13 @@ new class extends Component
             </div>
         </div>
 
-        <!-- RIGHT INSPECTION DRAWER PANEL -->
+        <!-- RIGHT INSPECTION PANEL (Desktop) / POP-UP MODAL (Mobile & Tablet) -->
         @if ($inspecting)
-            <div class="rounded-lg border border-sage bg-surface p-5 shadow-sm lg:sticky lg:top-20 lg:col-span-5">
+            <div
+                @click.self="$wire.closeInspector()"
+                class="max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:flex max-lg:items-center max-lg:justify-center max-lg:overflow-y-auto max-lg:bg-charcoal/45 max-lg:p-4 lg:sticky lg:top-20 lg:col-span-5"
+            >
+                <div class="w-full rounded-lg border border-sage bg-surface p-5 shadow-sm max-lg:my-auto max-lg:max-h-[90vh] max-lg:max-w-lg max-lg:overflow-y-auto max-lg:shadow-md">
                 <div class="flex items-start justify-between gap-3 border-b border-sage pb-3">
                     <div>
                         <div class="text-[11px] font-semibold uppercase tracking-wider text-pine">Reservation Verification</div>
@@ -406,9 +410,12 @@ new class extends Component
                                 <textarea
                                     wire:model="rejectReason"
                                     rows="2"
-                                    required
                                     placeholder="Explain why this payment was rejected (releases slots back to Available)..."
-                                    class="block w-full rounded-lg border-sage bg-canvas text-xs text-charcoal focus:border-red-400 focus:ring-red-400"
+                                    @class([
+                                        'block w-full rounded-lg text-xs text-charcoal focus:ring-red-400',
+                                        'border-red-500 bg-red-50/40 focus:border-red-500' => $errors->has('rejection_reason'),
+                                        'border-sage bg-canvas focus:border-red-400' => ! $errors->has('rejection_reason'),
+                                    ])
                                 ></textarea>
                                 <x-input-error :messages="$errors->get('rejection_reason')" />
                                 <div class="flex justify-end gap-2">
@@ -424,6 +431,7 @@ new class extends Component
                         <p class="mt-0.5">{{ $inspecting->rejection_reason }}</p>
                     </div>
                 @endif
+                </div>
             </div>
         @endif
     </div>
