@@ -2,6 +2,7 @@
 
 use App\Enums\Station;
 use App\Enums\StockMovementType;
+use App\Support\InputRules;
 use App\Models\AuditLog;
 use App\Models\InventoryItem;
 use App\Models\MenuCategory;
@@ -84,7 +85,7 @@ new class extends Component
     public function createBarIngredient(): void
     {
         $validated = $this->validate([
-            'newIngName' => ['required', 'string', 'max:120', 'unique:inventory_items,name'],
+            'newIngName' => ['required', 'string', 'max:120', 'unique:inventory_items,name', InputRules::itemLabel()],
             'newIngUnit' => ['required', 'string', 'max:20'],
             'newIngQty' => ['required', 'numeric', 'min:0'],
             'newIngMin' => ['required', 'numeric', 'min:0'],
@@ -261,7 +262,7 @@ new class extends Component
 
         $rules = [
             'drinkCategoryId' => ['required', 'exists:menu_categories,id'],
-            'drinkName' => ['required', 'string', 'max:120'],
+            'drinkName' => ['required', 'string', 'max:120', InputRules::itemLabel()],
             'drinkPrice' => ['required', 'numeric', 'min:1'],
             'drinkDescription' => ['nullable', 'string', 'max:255'],
         ];

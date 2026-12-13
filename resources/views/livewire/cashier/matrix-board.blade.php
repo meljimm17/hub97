@@ -152,7 +152,7 @@ new class extends Component
     public function createWalkInReservation(TableMatrixService $matrixService): void
     {
         $validated = $this->validate([
-            'resCustomerName' => ['required', 'string', 'max:120'],
+            'resCustomerName' => ['required', 'string', 'max:120', InputRules::personName()],
             'resCustomerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()],
             'resNotes' => ['nullable', 'string', 'max:255'],
         ]);
@@ -197,7 +197,7 @@ new class extends Component
     public function addToWaitingList(): void
     {
         $validated = $this->validate([
-            'waitCustomerName' => ['required', 'string', 'max:120'],
+            'waitCustomerName' => ['required', 'string', 'max:120', InputRules::personName()],
             'waitCustomerMobile' => ['nullable', 'string', 'max:30', InputRules::phMobile()],
             'waitPartySize' => ['required', 'integer', 'min:1', 'max:20'],
             'waitPreferredType' => ['nullable', 'in:,standard,vip'],
@@ -579,7 +579,7 @@ new class extends Component
 
                         <div>
                             <x-input-label value="Mobile Number (PH)" />
-                            <x-text-input x-model="guestMobile" name="resCustomerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" />
+                            <x-text-input x-model="guestMobile" name="resCustomerMobile" type="tel" inputmode="tel" maxlength="13" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" />
                             <x-input-error :messages="$errors->get('resCustomerMobile')" class="mt-1" />
                         </div>
 
@@ -686,7 +686,7 @@ new class extends Component
 
                     <div class="grid grid-cols-2 gap-2">
                         <div>
-                            <x-text-input wire:model="waitCustomerMobile" type="tel" inputmode="tel" placeholder="09XX (optional)" class="block w-full text-xs" />
+                            <x-text-input wire:model="waitCustomerMobile" type="tel" inputmode="tel" maxlength="13" placeholder="09XX (optional)" class="block w-full text-xs" />
                             <x-input-error :messages="$errors->get('waitCustomerMobile')" class="mt-1" />
                         </div>
                         <select wire:model="waitPreferredType" class="rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">

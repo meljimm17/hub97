@@ -332,4 +332,38 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $posService->voidOrder($oMix, $cashier, 'Customer cancelled');
         $this->assertEqualsWithDelta($smlStockBeforeVoid + 3, (float) $smlBottle->fresh()->stock_qty, 0.001);
     }
+
+    public function test_input_validation_rejects_numbers_in_person_names_excess_ph_mobile_and_negative_values(): void
+    {
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+        $tomorrow = CarbonImmutable::tomorrow(config('app.timezone'))->toDateString();
+
+        // Person name with numbers & over-length PH phone rejected
+        Volt::test('public.reservation-flow')
+            ->call('continueToDetails', [
+                ['billiard_table_id' => $table1->id, 'shift_date' => $tomorrow, 'slot_hour' => 16],
+            ])
+            ->set('customerName', 'Juan 123')
+            ->set('customerMobile', '09171234567890')
+            ->set('customerEmail', 'juan@gmail.com')
+            ->call('submitDetails')
+            ->assertHasErrors(['customerName', 'customerMobile']);
+
+        // Owner Menu & Inventory reject pure numbers and negative values
+        $owner = User::factory()->owner()->create();
+        $this->actingAs($owner);
+
+        Volt::test('owner.management-board')
+            ->set('menuName', '12345')
+            ->set('menuPrice', '-50')
+            ->call('saveMenuItem')
+            ->assertHasErrors(['menuName', 'menuPrice']);
+
+        Volt::test('owner.management-board')
+            ->set('invName', '99999')
+            ->set('invStockQty', '-5')
+            ->set('invMinQty', '-1')
+            ->call('createInventoryItem')
+            ->assertHasErrors(['invName', 'invStockQty', 'invMinQty']);
+    }
 }

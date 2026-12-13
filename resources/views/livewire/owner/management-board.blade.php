@@ -3,6 +3,7 @@
 use App\Enums\Station;
 use App\Enums\StockMovementType;
 use App\Enums\UserRole;
+use App\Support\InputRules;
 use App\Models\AuditLog;
 use App\Models\BilliardTable;
 use App\Models\InventoryItem;
@@ -318,6 +319,11 @@ new class extends Component
 
     public function saveTable(int $tableId): void
     {
+        $this->validate([
+            "tableRates.{$tableId}" => ['required', 'numeric', 'min:1'],
+            "tablePeakRates.{$tableId}" => ['nullable', 'numeric', 'min:1'],
+        ]);
+
         $table = BilliardTable::query()->findOrFail($tableId);
         $rate = round((float) ($this->tableRates[$tableId] ?? $table->hourly_rate), 2);
         $peakRaw = trim((string) ($this->tablePeakRates[$tableId] ?? ''));
@@ -459,7 +465,7 @@ new class extends Component
     {
         $validated = $this->validate([
             'menuCategoryId' => ['required', 'exists:menu_categories,id'],
-            'menuName' => ['required', 'string', 'max:120'],
+            'menuName' => ['required', 'string', 'max:120', InputRules::itemLabel()],
             'menuPrice' => ['required', 'numeric', 'min:1'],
             'menuDescription' => ['nullable', 'string', 'max:255'],
             'menuBucketDiscount' => $this->menuIsBucketEligible ? ['required', 'numeric', 'min:0'] : ['nullable', 'numeric', 'min:0'],
@@ -541,7 +547,7 @@ new class extends Component
     public function createInventoryItem(): void
     {
         $validated = $this->validate([
-            'invName' => ['required', 'string', 'max:120', 'unique:inventory_items,name'],
+            'invName' => ['required', 'string', 'max:120', 'unique:inventory_items,name', InputRules::itemLabel()],
             'invStation' => ['required', 'in:bar,kitchen'],
             'invItemType' => ['required', 'in:ingredient,equipment,supply'],
             'invCategoryTags' => ['nullable', 'array'],
@@ -661,7 +667,7 @@ new class extends Component
     public function createStaffUser(): void
     {
         $validated = $this->validate([
-            'staffName' => ['required', 'string', 'max:120'],
+            'staffName' => ['required', 'string', 'max:120', InputRules::personName()],
             'staffUsername' => ['required', 'string', 'max:50', 'alpha_dash', 'unique:users,username'],
             'staffEmail' => ['required', 'email', 'max:160', 'unique:users,email'],
             'staffRole' => ['required', Rule::in(array_map(fn (UserRole $r) => $r->value, UserRole::cases()))],

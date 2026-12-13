@@ -135,7 +135,7 @@ new class extends Component
     public function submitDetails(ReservationFlowService $flowService): void
     {
         $validated = $this->validate([
-            'customerName' => ['required', 'string', 'max:120'],
+            'customerName' => ['required', 'string', 'max:120', InputRules::personName()],
             'customerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()],
             'customerEmail' => ['required', 'email', 'max:160', InputRules::gmail()],
         ]);
@@ -750,7 +750,7 @@ new class extends Component
 
                 <div>
                     <x-input-label for="cust_mobile" value="Mobile Number (PH)" />
-                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="tel" inputmode="tel" class="mt-1 block w-full text-sm" placeholder="0917 123 4567" />
+                    <x-text-input id="cust_mobile" wire:model="customerMobile" type="tel" inputmode="tel" maxlength="13" class="mt-1 block w-full text-sm" placeholder="0917 123 4567" />
                     <x-input-error :messages="$errors->get('customerMobile')" class="mt-1" />
                 </div>
 

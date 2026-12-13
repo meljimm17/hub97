@@ -33,4 +33,32 @@ class InputRules
             }
         };
     }
+
+    /**
+     * Validate a person's name (letters, spaces, dots, hyphens, apostrophes — no digits).
+     */
+    public static function personName(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            $name = trim((string) $value);
+
+            if ($name === '' || ! preg_match('/^[\p{L}\s.\-\']+$/u', $name) || ! preg_match('/\p{L}/u', $name)) {
+                $fail('Enter a valid name using letters only (no numbers or special characters).');
+            }
+        };
+    }
+
+    /**
+     * Validate a menu or inventory item label (must contain at least one letter; cannot be numbers/symbols only).
+     */
+    public static function itemLabel(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            $label = trim((string) $value);
+
+            if ($label === '' || ! preg_match('/\p{L}/u', $label)) {
+                $fail('Must include letters and cannot be numbers or symbols only.');
+            }
+        };
+    }
 }
