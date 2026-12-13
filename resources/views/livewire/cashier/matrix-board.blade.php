@@ -207,17 +207,18 @@ new class extends Component
         $shiftDate = Shift::today()->toDateString();
         $waitName = trim($validated['waitCustomerName']);
 
-        $duplicateWaiting = WaitingListEntry::query()
-            ->whereDate('shift_date', $shiftDate)
-            ->where('status', WaitingListStatus::Waiting->value)
-            ->whereRaw('LOWER(TRIM(customer_name)) = ?', [strtolower($waitName)])
-            ->exists();
-
-        if ($duplicateWaiting) {
-            throw ValidationException::withMessages([
-                'waitCustomerName' => "\"{$waitName}\" is already on the waiting list.",
-            ]);
-        }
+        // Temporarily disabled for TC-N06 screenshot — restore on user request
+        // $duplicateWaiting = WaitingListEntry::query()
+        //     ->whereDate('shift_date', $shiftDate)
+        //     ->where('status', WaitingListStatus::Waiting->value)
+        //     ->whereRaw('LOWER(TRIM(customer_name)) = ?', [strtolower($waitName)])
+        //     ->exists();
+        //
+        // if ($duplicateWaiting) {
+        //     throw ValidationException::withMessages([
+        //         'waitCustomerName' => "\"{$waitName}\" is already on the waiting list.",
+        //     ]);
+        // }
 
         WaitingListEntry::query()->create([
             'shift_date' => $shiftDate,
