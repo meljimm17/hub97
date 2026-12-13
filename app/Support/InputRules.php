@@ -61,4 +61,18 @@ class InputRules
             }
         };
     }
+
+    /**
+     * Validate a GCash / bank / QR payment reference number (8–40 alphanumeric/hyphen chars, with at least 4 digits).
+     */
+    public static function paymentReference(): Closure
+    {
+        return static function (string $attribute, mixed $value, Closure $fail): void {
+            $normalized = preg_replace('/\s+/', '', trim((string) $value));
+
+            if (! preg_match('/^[A-Za-z0-9\-]{8,40}$/', (string) $normalized) || preg_match_all('/\d/', (string) $normalized) < 4) {
+                $fail('Enter a valid payment reference number (at least 8 characters, e.g. 13-digit GCash reference).');
+            }
+        };
+    }
 }

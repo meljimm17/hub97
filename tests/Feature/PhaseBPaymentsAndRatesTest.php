@@ -365,5 +365,20 @@ class PhaseBPaymentsAndRatesTest extends TestCase
             ->set('invMinQty', '-1')
             ->call('createInventoryItem')
             ->assertHasErrors(['invName', 'invStockQty', 'invMinQty']);
+
+        // Short / invalid GCash reference number rejected on Step 3
+        Storage::fake('payment-proofs');
+        Volt::test('public.reservation-flow')
+            ->call('continueToDetails', [
+                ['billiard_table_id' => $table1->id, 'shift_date' => $tomorrow, 'slot_hour' => 17],
+            ])
+            ->set('customerName', 'Juan Dela Cruz')
+            ->set('customerMobile', '09171234567')
+            ->set('customerEmail', 'juan@gmail.com')
+            ->call('submitDetails')
+            ->set('gcashReference', 'abc')
+            ->set('paymentScreenshot', UploadedFile::fake()->image('proof.jpg', 400, 600))
+            ->call('submitPayment')
+            ->assertHasErrors(['gcashReference']);
     }
 }

@@ -167,7 +167,7 @@ new class extends Component
     public function submitPayment(ReservationFlowService $flowService): void
     {
         $this->validate([
-            'gcashReference' => ['required', 'string', 'max:80'],
+            'gcashReference' => ['required', 'string', 'max:80', InputRules::paymentReference()],
             'paymentScreenshot' => ['nullable', 'image', 'max:5120'],
             'downpaymentAmount' => $this->isDownpayment ? ['required', 'numeric', 'gt:0'] : ['nullable'],
         ]);
