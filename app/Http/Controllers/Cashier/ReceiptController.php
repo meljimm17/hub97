@@ -19,7 +19,8 @@ class ReceiptController extends Controller
 {
     public function index(Request $request): View
     {
-        $selectedDate = $request->query('date')
+        $showAll = $request->query('scope') === 'all' || ($request->filled('q') && ! $request->filled('date'));
+        $selectedDate = $request->filled('date')
             ? CarbonImmutable::parse((string) $request->query('date'), config('app.timezone'))->startOfDay()
             : Shift::today();
 
@@ -27,7 +28,7 @@ class ReceiptController extends Controller
 
         $receiptsQuery = Receipt::query()
             ->with(['cashier', 'tab', 'tableSession'])
-            ->whereDate('shift_date', $selectedDate->toDateString())
+            ->when(! $showAll, fn ($q) => $q->whereDate('shift_date', $selectedDate->toDateString()))
             ->when($search !== '', function ($query) use ($search) {
                 $query->where(function ($sub) use ($search) {
                     $sub->where('receipt_no', 'like', "%{$search}%")
@@ -40,29 +41,32 @@ class ReceiptController extends Controller
 
         $receipts = $receiptsQuery->get();
 
-        $allShiftReceipts = Receipt::query()
-            ->whereDate('shift_date', $selectedDate->toDateString())
-            ->get();
+        $summaryReceipts = $showAll
+            ? $receipts
+            : Receipt::query()
+                ->whereDate('shift_date', $selectedDate->toDateString())
+                ->get();
 
         $byMethod = [];
         foreach (PaymentMethod::cases() as $method) {
             $byMethod[$method->value] = [
                 'label' => $method->label(),
-                'total' => round((float) $allShiftReceipts->where('payment_method', $method)->sum('total_due'), 2),
-                'count' => $allShiftReceipts->where('payment_method', $method)->count(),
+                'total' => round((float) $summaryReceipts->where('payment_method', $method)->sum('total_due'), 2),
+                'count' => $summaryReceipts->where('payment_method', $method)->count(),
             ];
         }
 
         return view('cashier.receipts.index', [
             'shiftDate' => $selectedDate,
+            'showAll' => $showAll,
             'search' => $search,
             'receipts' => $receipts,
             'summary' => [
-                'count' => $allShiftReceipts->count(),
-                'table_sales' => round((float) $allShiftReceipts->sum('table_subtotal'), 2),
-                'fnb_sales' => round((float) $allShiftReceipts->sum('fnb_subtotal'), 2),
-                'prepayments' => round((float) $allShiftReceipts->sum('prepayment_deduction'), 2),
-                'net_collected' => round((float) $allShiftReceipts->sum('total_due'), 2),
+                'count' => $summaryReceipts->count(),
+                'table_sales' => round((float) $summaryReceipts->sum('table_subtotal'), 2),
+                'fnb_sales' => round((float) $summaryReceipts->sum('fnb_subtotal'), 2),
+                'prepayments' => round((float) $summaryReceipts->sum('prepayment_deduction'), 2),
+                'net_collected' => round((float) $summaryReceipts->sum('total_due'), 2),
                 'by_method' => $byMethod,
             ],
         ]);

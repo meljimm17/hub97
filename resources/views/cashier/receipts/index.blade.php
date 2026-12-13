@@ -4,30 +4,57 @@
     <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
         <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
-                <h1 class="text-lg font-semibold tracking-tight text-forest">Shift Official Receipts</h1>
+                <h1 class="text-lg font-semibold tracking-tight text-forest">
+                    {{ $showAll ? 'All Customer History & Receipts' : 'Shift Official Receipts' }}
+                </h1>
                 <p class="text-xs text-charcoal/60">
-                    Shift of {{ $shiftDate->format('l, F j, Y') }} · Combined Billiard & F&B Billing
+                    {{ $showAll ? 'All recorded customer checkouts across previous & current shifts' : 'Shift of '.$shiftDate->format('l, F j, Y').' · Combined Billiard & F&B Billing' }}
                 </p>
             </div>
 
-            <form method="GET" action="{{ route('cashier.receipts.index') }}" class="flex flex-wrap items-center gap-2">
-                <input
-                    type="date"
-                    name="date"
-                    value="{{ $shiftDate->toDateString() }}"
-                    class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal focus:border-pine focus:ring-pine"
+            <div class="flex flex-wrap items-center gap-2">
+                <a
+                    href="{{ route('cashier.receipts.index', ['date' => \App\Support\Shift::today()->toDateString()]) }}"
+                    wire:navigate
+                    @class([
+                        'rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
+                        'border-forest bg-forest text-white' => ! $showAll,
+                        'border-sage bg-white text-charcoal hover:border-pine' => $showAll,
+                    ])
                 >
-                <input
-                    type="search"
-                    name="q"
-                    value="{{ $search }}"
-                    placeholder="OR #, guest, or ref..."
-                    class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
+                    Today's Shift
+                </a>
+                <a
+                    href="{{ route('cashier.receipts.index', ['scope' => 'all']) }}"
+                    wire:navigate
+                    @class([
+                        'rounded-lg border px-3 py-1.5 text-xs font-semibold transition',
+                        'border-forest bg-forest text-white' => $showAll,
+                        'border-sage bg-white text-charcoal hover:border-pine' => ! $showAll,
+                    ])
                 >
-                <button type="submit" class="rounded-lg bg-forest px-3.5 py-1.5 text-xs font-medium text-white hover:bg-pine">
-                    Filter
-                </button>
-            </form>
+                    All History
+                </a>
+
+                <form method="GET" action="{{ route('cashier.receipts.index') }}" class="flex flex-wrap items-center gap-2">
+                    <input
+                        type="date"
+                        name="date"
+                        value="{{ $showAll ? '' : $shiftDate->toDateString() }}"
+                        class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal focus:border-pine focus:ring-pine"
+                    >
+                    <input
+                        type="search"
+                        name="q"
+                        value="{{ $search }}"
+                        placeholder="OR #, guest, or ref..."
+                        class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
+                    >
+                    <button type="submit" class="rounded-lg bg-forest px-3.5 py-1.5 text-xs font-medium text-white hover:bg-pine">
+                        Filter
+                    </button>
+                </form>
+            </div>
         </div>
 
         <!-- Shift Summary Strip -->
@@ -93,7 +120,9 @@
                                         {{ $receipt->payment_method->label() }}
                                     </span>
                                 </td>
-                                <td class="px-3 py-3 tabular-nums text-charcoal/65">{{ $receipt->paid_at->format('g:i A') }}</td>
+                                <td class="px-3 py-3 tabular-nums text-charcoal/65">
+                                    {{ $showAll ? $receipt->paid_at->format('M j, Y · g:i A') : $receipt->paid_at->format('g:i A') }}
+                                </td>
                                 <td class="px-4 py-3 text-right">
                                     <a
                                         href="{{ route('cashier.receipts.show', $receipt) }}"
