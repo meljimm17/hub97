@@ -170,10 +170,13 @@ class BillingService
                 $largestLeg = -1.0;
                 $refs = [];
 
-                foreach ($splitPayments as $leg) {
+                foreach ($splitPayments as $idx => $leg) {
+                    $payerNo = $idx + 1;
                     $legAmt = round((float) ($leg['amount'] ?? 0), 2);
                     if ($legAmt <= 0) {
-                        continue;
+                        throw ValidationException::withMessages([
+                            'amount_tendered' => "Payer #{$payerNo} has no payment amount. Enter a positive amount for every split payer or remove unused rows.",
+                        ]);
                     }
                     $legMethod = PaymentMethod::from((string) ($leg['method'] ?? 'cash'));
                     $legRef = isset($leg['reference']) && trim((string) $leg['reference']) !== '' ? trim((string) $leg['reference']) : null;
@@ -181,7 +184,7 @@ class BillingService
 
                     if ($legMethod->requiresReference() && $legRef === null) {
                         throw ValidationException::withMessages([
-                            'payment_reference' => "Enter the {$legMethod->label()} reference number for the split payment.",
+                            'payment_reference' => "Enter the {$legMethod->label()} reference number for Payer #{$payerNo}.",
                         ]);
                     }
 
@@ -206,7 +209,13 @@ class BillingService
                     ];
                 }
 
-                if ($normalizedSplits === [] || $tendered + 1e-9 < $balanceDue) {
+                if (count($normalizedSplits) < 2) {
+                    throw ValidationException::withMessages([
+                        'amount_tendered' => 'Split payment requires at least 2 payers with positive amounts.',
+                    ]);
+                }
+
+                if ($tendered + 1e-9 < $balanceDue) {
                     throw ValidationException::withMessages([
                         'amount_tendered' => 'Split payments total (₱'.number_format($tendered, 2).') is less than balance due (₱'.number_format($balanceDue, 2).').',
                     ]);

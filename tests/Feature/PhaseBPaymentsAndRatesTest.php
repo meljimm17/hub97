@@ -168,6 +168,15 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $half = round($total / 2, 2);
         $rest = round($total - $half, 2);
 
+        // Zero / blank 2nd payer leg is rejected
+        Volt::test('cashier.pos-board')
+            ->call('selectTab', $tab->id)
+            ->call('completeCheckoutQuick', $tab->id, 'cash', $total, '', false, [
+                ['payer' => 'Payer 1', 'method' => 'cash', 'amount' => (string) $total, 'reference' => ''],
+                ['payer' => '', 'method' => 'cash', 'amount' => '0', 'reference' => ''],
+            ])
+            ->assertHasErrors(['amount_tendered']);
+
         Volt::test('cashier.pos-board')
             ->call('selectTab', $tab->id)
             ->call('completeCheckoutQuick', $tab->id, 'cash', $total, '', false, [
