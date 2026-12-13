@@ -160,7 +160,7 @@ class BillingService
                 throw ValidationException::withMessages(['tab' => 'Cannot issue a receipt for an empty tab with zero table time and zero orders.']);
             }
 
-            $totalDue = $breakdown['total_due'];
+            $balanceDue = $breakdown['total_due'];
             $normalizedSplits = [];
 
             if ($splitPayments !== []) {
@@ -206,37 +206,40 @@ class BillingService
                     ];
                 }
 
-                if ($normalizedSplits === [] || $tendered + 1e-9 < $totalDue) {
+                if ($normalizedSplits === [] || $tendered + 1e-9 < $balanceDue) {
                     throw ValidationException::withMessages([
-                        'amount_tendered' => 'Split payments total (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
+                        'amount_tendered' => 'Split payments total (₱'.number_format($tendered, 2).') is less than balance due (₱'.number_format($balanceDue, 2).').',
                     ]);
                 }
 
                 $paymentMethod = $primaryMethod;
                 $ref = $refs !== [] ? implode(' | ', $refs) : null;
-                $changeDue = $hasCashLeg ? max(0.0, round($tendered - $totalDue, 2)) : 0.0;
+                $changeDue = $hasCashLeg ? max(0.0, round($tendered - $balanceDue, 2)) : 0.0;
             } else {
                 $tendered = $paymentMethod === PaymentMethod::Cash
                     ? round($amountTendered, 2)
-                    : ($amountTendered > 0 ? round($amountTendered, 2) : $totalDue);
+                    : ($amountTendered > 0 ? round($amountTendered, 2) : $balanceDue);
 
-                if ($tendered + 1e-9 < $totalDue) {
+                if ($tendered + 1e-9 < $balanceDue) {
                     throw ValidationException::withMessages([
-                        'amount_tendered' => 'Amount tendered (₱'.number_format($tendered, 2).') is less than total due (₱'.number_format($totalDue, 2).').',
+                        'amount_tendered' => 'Amount tendered (₱'.number_format($tendered, 2).') is less than balance due (₱'.number_format($balanceDue, 2).').',
                     ]);
                 }
 
                 $ref = $paymentReference !== null && trim($paymentReference) !== '' ? trim($paymentReference) : null;
-                if ($paymentMethod->requiresReference() && $totalDue > 0 && $ref === null) {
+                if ($paymentMethod->requiresReference() && $balanceDue > 0 && $ref === null) {
                     throw ValidationException::withMessages([
                         'payment_reference' => "Enter the {$paymentMethod->label()} reference number.",
                     ]);
                 }
 
                 $changeDue = $paymentMethod === PaymentMethod::Cash
-                    ? max(0.0, round($tendered - $totalDue, 2))
+                    ? max(0.0, round($tendered - $balanceDue, 2))
                     : 0.0;
             }
+
+            $receiptTotalPaid = max(0.0, round($breakdown['gross_total'] - $breakdown['prepayment_deduction'], 2));
+            $totalAmountTendered = round($tendered + $breakdown['paid_rounds_deduction'], 2);
 
             $shiftDate = Shift::dateFor($now)->toDateString();
             $reservation = $session?->reservation;
@@ -251,8 +254,8 @@ class BillingService
                 'table_subtotal' => $breakdown['table_subtotal'],
                 'fnb_subtotal' => $breakdown['fnb_subtotal'],
                 'prepayment_deduction' => $breakdown['prepayment_deduction'],
-                'total_due' => $totalDue,
-                'amount_tendered' => $tendered,
+                'total_due' => $receiptTotalPaid,
+                'amount_tendered' => $totalAmountTendered,
                 'change_due' => $changeDue,
                 'payment_method' => $paymentMethod,
                 'payment_reference' => $ref,

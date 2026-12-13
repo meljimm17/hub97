@@ -76,11 +76,16 @@ new class extends Component
     {
         $report = $reportService->closingReport($this->shiftDate);
         $shoppingList = $reportService->shoppingList();
+        $now = \Carbon\CarbonImmutable::now(config('app.timezone'));
+        $shiftClosingAt = \Carbon\CarbonImmutable::parse($this->shiftDate, config('app.timezone'))->addDay()->setTime(1, 0);
+        $isBeforeOneAm = $now->lt($shiftClosingAt);
 
         return [
             'report' => $report,
             'shoppingList' => $shoppingList,
             'lowCount' => $shoppingList['bar']->count() + $shoppingList['kitchen']->count(),
+            'isBeforeOneAm' => $isBeforeOneAm,
+            'currentTimeFormatted' => $now->format('g:i A'),
         ];
     }
 }; ?>
@@ -153,10 +158,31 @@ new class extends Component
                     </div>
                 @endif
 
-                <form wire:submit="closeShift" class="mt-3 space-y-2.5">
+                @if ($isBeforeOneAm)
+                    <div class="mb-3 rounded-lg border border-amber bg-amber/20 p-3 text-xs text-charcoal">
+                        <div class="font-semibold">Warning: Still Not 1:00 AM</div>
+                        <p class="mt-0.5 text-charcoal/80">
+                            It is currently <strong class="tabular-nums">{{ $currentTimeFormatted }}</strong> — shift closing is scheduled for <strong>1:00 AM</strong>. Closing now will finalize today's shift report early.
+                        </p>
+                    </div>
+                @endif
+
+                <form
+                    x-data="{ confirmEarly: false }"
+                    @submit.prevent="if ({{ $isBeforeOneAm ? 'true' : 'false' }} && !confirmEarly) { confirmEarly = true; return; } confirmEarly = false; $wire.closeShift()"
+                    class="mt-3 space-y-2.5"
+                >
                     <x-input-label value="1:00 AM Closing Notes (optional)" />
                     <x-text-input wire:model="closingNotes" type="text" class="block w-full text-xs" placeholder="e.g. Cash drawer balanced" />
-                    <x-primary-button class="w-full text-xs">
+                    <div x-cloak x-show="confirmEarly" class="rounded-lg border border-amber bg-amber/25 p-2.5 text-xs text-charcoal">
+                        <div class="font-semibold">Confirm Early Shift Closing?</div>
+                        <p class="mt-0.5 text-[11px] text-charcoal/80">It is still before 1:00 AM ({{ $currentTimeFormatted }}). Click <strong>Confirm Close Shift</strong> to proceed anyway.</p>
+                        <div class="mt-2 flex gap-2">
+                            <button type="button" @click="confirmEarly = false" class="rounded border border-sage bg-white px-2.5 py-1 text-[11px] font-medium text-charcoal">Cancel</button>
+                            <button type="button" @click="confirmEarly = false; $wire.closeShift()" class="rounded bg-forest px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-pine">Confirm Close Shift</button>
+                        </div>
+                    </div>
+                    <x-primary-button x-show="!confirmEarly" class="w-full text-xs">
                         {{ $report['closing'] ? 'Update 1:00 AM Shift Closing' : 'Close Shift (1:00 AM Report)' }}
                     </x-primary-button>
                 </form>

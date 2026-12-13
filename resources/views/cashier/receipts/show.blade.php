@@ -123,6 +123,19 @@
                     <span>Total Paid</span>
                     <span>₱{{ number_format((float) $receipt->total_due, 2) }}</span>
                 </div>
+                @php
+                    $advanceRoundsPaid = abs((float) $receipt->lines->firstWhere('description', 'Less: Already-Paid Order Rounds')?->amount ?? 0);
+                @endphp
+                @if ($advanceRoundsPaid > 0)
+                    <div class="flex justify-between text-charcoal/70">
+                        <span>Paid in Advance (Marked Rounds)</span>
+                        <span>₱{{ number_format($advanceRoundsPaid, 2) }}</span>
+                    </div>
+                    <div class="flex justify-between text-charcoal/70">
+                        <span>Paid at Checkout</span>
+                        <span>₱{{ number_format(max(0, (float) $receipt->total_due - $advanceRoundsPaid), 2) }}</span>
+                    </div>
+                @endif
 
                 <div class="mt-2 space-y-1 border-t border-sage/60 pt-2.5 text-charcoal/70">
                     @if (! empty($receipt->split_payments))

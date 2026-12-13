@@ -147,7 +147,8 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $this->assertSame($expectedDue, $preview['total_due']);
 
         $receipt = $billingService->checkout($tab->fresh(), PaymentMethod::Cash, $expectedDue, null, $cashier);
-        $this->assertSame(number_format($expectedDue, 2, '.', ''), $receipt->total_due);
+        $combinedTotal = round((float) $order1->subtotal() + (float) $order2->subtotal(), 2);
+        $this->assertSame(number_format($combinedTotal, 2, '.', ''), $receipt->total_due);
     }
 
     public function test_split_payment_checkout_and_additional_order_after_payment(): void
