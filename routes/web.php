@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Cashier\EndShiftReportController as CashierEndShiftReportController;
 use App\Http\Controllers\Cashier\MatrixController;
 use App\Http\Controllers\Cashier\PosController;
 use App\Http\Controllers\Cashier\ReceiptController;
@@ -8,6 +9,7 @@ use App\Http\Controllers\Cashier\StockController;
 use App\Http\Controllers\DashboardRedirectController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\Kitchen\DisplayController as KitchenDisplayController;
+use App\Http\Controllers\Kitchen\EndShiftReportController as KitchenEndShiftReportController;
 use App\Http\Controllers\Kitchen\StockController as KitchenStockController;
 use App\Http\Controllers\MyReservationController;
 use App\Http\Controllers\Owner\AuditLogController as OwnerAuditLogController;
@@ -56,12 +58,14 @@ Route::middleware(['auth', 'role:cashier,owner'])->prefix('cashier')->name('cash
     Route::get('receipts', [ReceiptController::class, 'index'])->name('receipts.index');
     Route::get('receipts/{receipt}', [ReceiptController::class, 'show'])->name('receipts.show');
     Route::post('receipts/{receipt}/additional-order', [ReceiptController::class, 'additionalOrder'])->name('receipts.additional-order');
+    Route::get('end-shift-report', CashierEndShiftReportController::class)->name('end-shift-report');
 });
 
 // Kitchen Chief workspace
 Route::middleware(['auth', 'role:kitchen_chief,owner'])->prefix('kitchen')->name('kitchen.')->group(function () {
     Route::get('display', [KitchenDisplayController::class, 'index'])->name('display');
     Route::get('stock', [KitchenStockController::class, 'index'])->name('stock');
+    Route::get('end-shift-report', KitchenEndShiftReportController::class)->name('end-shift-report');
 });
 
 require __DIR__.'/auth.php';

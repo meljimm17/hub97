@@ -35,6 +35,15 @@
                 >
                     All History
                 </a>
+                <a
+                    href="{{ route('cashier.end-shift-report', ['date' => $shiftDate->toDateString()]) }}"
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-forest bg-surface px-3 py-1.5 text-xs font-semibold text-forest shadow-sm transition hover:bg-forest hover:text-white"
+                >
+                    <svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 16v-8m0 8l-3-3m3 3l3-3M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+                    </svg>
+                    <span>End of Shift Report (PDF)</span>
+                </a>
 
                 <form method="GET" action="{{ route('cashier.receipts.index') }}" class="flex flex-wrap items-center gap-2">
                     <input

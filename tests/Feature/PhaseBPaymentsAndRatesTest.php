@@ -390,4 +390,35 @@ class PhaseBPaymentsAndRatesTest extends TestCase
             ->call('submitPayment')
             ->assertHasErrors(['gcashReference']);
     }
+
+    public function test_cashier_and_kitchen_can_generate_end_of_shift_pdf_reports_with_role_guards(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $kitchen = User::factory()->kitchenChief()->create();
+        $owner = User::factory()->owner()->create();
+
+        // Cashier can generate Cashier End of Shift PDF, blocked from Kitchen PDF
+        $this->actingAs($cashier)
+            ->get(route('cashier.end-shift-report'))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $this->actingAs($cashier)
+            ->get(route('kitchen.end-shift-report'))
+            ->assertForbidden();
+
+        // Kitchen Chief can generate Kitchen End of Shift PDF, blocked from Cashier PDF
+        $this->actingAs($kitchen)
+            ->get(route('kitchen.end-shift-report'))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $this->actingAs($kitchen)
+            ->get(route('cashier.end-shift-report'))
+            ->assertForbidden();
+
+        // Owner can generate both
+        $this->actingAs($owner)->get(route('cashier.end-shift-report'))->assertOk();
+        $this->actingAs($owner)->get(route('kitchen.end-shift-report'))->assertOk();
+    }
 }
