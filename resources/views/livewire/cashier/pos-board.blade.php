@@ -1327,16 +1327,23 @@ new class extends Component
                                     </div>
                                 @else
                                     @php
-                                        $fixedMinutes = $activeSession->scheduled_end_at
-                                            ? max(60, (int) ceil($activeSeg->started_at->diffInSeconds($activeSession->scheduled_end_at) / 60))
-                                            : 60;
-                                        $fixedFee = round($closedSegsTotal + ($fixedMinutes * ((float) $activeSeg->hourly_rate / 60)), 2);
+                                        $closedSegsMinutes = 0;
+                                        foreach ($activeSession->segments as $seg) {
+                                            if ($seg->ended_at !== null) {
+                                                $closedSegsMinutes += (int) $seg->minutes;
+                                            }
+                                        }
+                                        $sessionStart = $activeSession->started_at ?? $activeSeg->started_at;
+                                        $sessionEnd = $activeSession->scheduled_end_at ?? $sessionStart->addHour();
+                                        $totalFixedMinutes = max(60, (int) round($sessionStart->diffInSeconds($sessionEnd) / 60));
+                                        $remainingFixedMinutes = max(0, $totalFixedMinutes - $closedSegsMinutes);
+                                        $fixedFee = round($closedSegsTotal + ($remainingFixedMinutes * ((float) $activeSeg->hourly_rate / 60)), 2);
                                     @endphp
                                     <div class="mt-1.5 text-sm font-semibold tabular-nums text-forest">
-                                        {{ $activeSeg->started_at->format('g:i A') }} – {{ $activeSession->scheduled_end_at?->format('g:i A') ?? $activeSeg->started_at->addHour()->format('g:i A') }}
+                                        {{ $sessionStart->format('g:i A') }} – {{ $sessionEnd->format('g:i A') }}
                                     </div>
                                     <div class="mt-0.5 text-[11px] text-charcoal/60">
-                                        Auto-available at {{ ($activeSession->scheduled_end_at ?? $activeSeg->started_at->addHour())->format('g:i A') }}
+                                        Auto-available at {{ $sessionEnd->format('g:i A') }}
                                     </div>
 
                                     <div class="mt-1.5 flex items-baseline justify-between text-xs">

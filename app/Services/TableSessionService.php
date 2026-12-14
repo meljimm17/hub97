@@ -501,10 +501,16 @@ class TableSessionService
                 }
 
                 $endAt = CarbonImmutable::instance($locked->scheduled_end_at)->setTimezone(config('app.timezone'));
+                $sessionStart = CarbonImmutable::instance($locked->started_at)->setTimezone(config('app.timezone'));
+                $totalFixedMinutes = max(60, (int) round($sessionStart->diffInSeconds($endAt) / 60));
+                $closedMinutes = (int) $locked->segments()->whereNotNull('ended_at')->sum('minutes');
+                $remainingMinutes = max(0, $totalFixedMinutes - $closedMinutes);
                 $openSegments = $locked->segments()->whereNull('ended_at')->lockForUpdate()->get();
 
                 foreach ($openSegments as $segment) {
-                    $minutes = SessionSegment::calculateMinutes($segment->started_at, $endAt);
+                    $minutes = $openSegments->count() === 1
+                        ? $remainingMinutes
+                        : SessionSegment::calculateMinutes($segment->started_at, $endAt);
                     $amount = SessionSegment::calculateAmount($minutes, $segment->hourly_rate);
 
                     $segment->update([
