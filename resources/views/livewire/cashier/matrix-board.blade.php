@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PaymentMethod;
 use App\Enums\ReservationSource;
 use App\Enums\ReservationStatus;
 use App\Enums\WaitingListStatus;
@@ -97,37 +98,60 @@ new class extends Component
         string $customerMobile,
         string $notes,
         TableMatrixService $matrixService,
+        string $paymentMethod = 'cash',
+        string $paymentReference = '',
     ): void {
-        if (trim($customerName) === '' || trim($customerMobile) === '') {
+        $method = PaymentMethod::tryFrom($paymentMethod);
+        if ($method === null) {
             throw ValidationException::withMessages([
-                'resCustomerName' => 'Enter customer name and mobile number.',
+                'resPaymentMethod' => 'Select a valid payment method.',
             ]);
         }
 
-        $mobileCheck = validator(
-            ['resCustomerMobile' => $customerMobile],
-            ['resCustomerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()]],
-        );
-        if ($mobileCheck->fails()) {
-            throw ValidationException::withMessages([
-                'resCustomerMobile' => $mobileCheck->errors()->first('resCustomerMobile'),
-            ]);
+        $rules = [
+            'resCustomerName' => ['required', 'string', 'max:120', InputRules::personName()],
+            'resCustomerMobile' => ['required', 'string', 'max:30', InputRules::phMobile()],
+        ];
+        if ($method->requiresReference()) {
+            $rules['resPaymentReference'] = ['required', 'string', 'max:80', InputRules::paymentReference()];
         }
+
+        $validated = validator([
+            'resCustomerName' => $customerName,
+            'resCustomerMobile' => $customerMobile,
+            'resPaymentReference' => trim($paymentReference),
+        ], $rules, [
+            'resCustomerName.required' => 'Enter customer full name.',
+            'resCustomerMobile.required' => 'Enter customer mobile number.',
+            'resPaymentReference.required' => 'Reference number is required for '.$method->label().'.',
+        ]);
+
+        if ($validated->fails()) {
+            throw ValidationException::withMessages($validated->errors()->toArray());
+        }
+
+        $cleanRef = trim($paymentReference);
+        $paymentNote = 'Payment: '.$method->label().($cleanRef !== '' ? " (Ref: {$cleanRef})" : '');
+        $combinedNotes = trim($notes) !== '' ? trim($notes).' · '.$paymentNote : $paymentNote;
 
         $reservation = $matrixService->createReservation(
             slots: $slots,
-            customerName: $customerName,
-            customerMobile: $customerMobile,
+            customerName: trim($customerName),
+            customerMobile: trim($customerMobile),
             customerEmail: null,
             source: ReservationSource::WalkIn,
             status: ReservationStatus::Confirmed,
             actor: auth()->user(),
-            notes: trim($notes) !== '' ? trim($notes) : null,
+            notes: $combinedNotes,
         );
+
+        if ($cleanRef !== '') {
+            $reservation->update(['gcash_reference' => $cleanRef]);
+        }
 
         $this->selectedSlots = [];
         $this->dispatch('reservation-created');
-        $this->flashBanner = "Reserved {$reservation->code} for {$reservation->customer_name}.";
+        $this->flashBanner = "Walk-in {$reservation->code} confirmed for {$reservation->customer_name} ({$method->label()}).";
     }
 
     // Backwards-compatible methods for Volt tests
@@ -309,13 +333,15 @@ new class extends Component
 
 <div
     wire:poll.5s.visible
-    x-on:reservation-created.window="picked = {}; guestName = ''; guestMobile = ''; guestNotes = ''"
+    x-on:reservation-created.window="picked = {}; guestName = ''; guestMobile = ''; guestNotes = ''; guestPaymentMethod = 'cash'; guestPaymentRef = ''"
     x-data="{
         picked: {},
         slotLabels: @js($slotLabels),
         guestName: '',
         guestMobile: '',
         guestNotes: '',
+        guestPaymentMethod: 'cash',
+        guestPaymentRef: '',
 
         togglePick(dateStr, tableId, tableName, hour, rate) {
             const key = `${dateStr}|${tableId}|${hour}`;
@@ -526,11 +552,11 @@ new class extends Component
             </div>
         </div>
 
-        <!-- RIGHT 4 COLS: INSTANT WALK-IN RESERVATION SUMMARY + WAITING LIST -->
+        <!-- RIGHT 4 COLS: INSTANT WALK-IN RESERVATION SUMMARY -->
         <div class="space-y-6 lg:col-span-4">
             <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
                 <div class="flex items-center justify-between">
-                    <h2 class="text-base font-semibold text-forest">Desk / Phone Reservation</h2>
+                    <h2 class="text-base font-semibold text-forest">Walk-In</h2>
                     <button
                         type="button"
                         x-cloak
@@ -568,19 +594,65 @@ new class extends Component
 
                     <form
                         novalidate
-                        @submit.prevent="$wire.submitWalkInReservation(pickedList().map(x => ({ billiard_table_id: x.billiard_table_id, shift_date: x.shift_date, slot_hour: x.slot_hour })), guestName, guestMobile, guestNotes)"
+                        @submit.prevent="$wire.submitWalkInReservation(pickedList().map(x => ({ billiard_table_id: x.billiard_table_id, shift_date: x.shift_date, slot_hour: x.slot_hour })), guestName, guestMobile, guestNotes, guestPaymentMethod, guestPaymentRef)"
                         class="mt-3 space-y-3"
                     >
                         <div>
                             <x-input-label value="Customer Full Name" />
-                            <x-text-input x-model="guestName" name="resCustomerName" type="text" class="mt-1 block w-full text-xs" />
+                            <x-text-input
+                                x-model="guestName"
+                                name="resCustomerName"
+                                type="text"
+                                class="mt-1 block w-full text-xs {{ $errors->has('resCustomerName') ? '!border-red-500 !bg-red-50/40 focus:!border-red-500 focus:!ring-red-500' : '' }}"
+                            />
                             <x-input-error :messages="$errors->get('resCustomerName')" class="mt-1" />
                         </div>
 
                         <div>
                             <x-input-label value="Mobile Number (PH)" />
-                            <x-text-input x-model="guestMobile" name="resCustomerMobile" type="tel" inputmode="tel" maxlength="13" class="mt-1 block w-full text-xs" placeholder="0917 123 4567" />
+                            <x-text-input
+                                x-model="guestMobile"
+                                name="resCustomerMobile"
+                                type="tel"
+                                inputmode="tel"
+                                maxlength="13"
+                                class="mt-1 block w-full text-xs {{ $errors->has('resCustomerMobile') ? '!border-red-500 !bg-red-50/40 focus:!border-red-500 focus:!ring-red-500' : '' }}"
+                                placeholder="0917 123 4567"
+                            />
                             <x-input-error :messages="$errors->get('resCustomerMobile')" class="mt-1" />
+                        </div>
+
+                        <div>
+                            <x-input-label value="Payment Method" />
+                            <div class="mt-1 grid grid-cols-2 gap-1.5">
+                                @foreach (PaymentMethod::cases() as $pm)
+                                    <button
+                                        type="button"
+                                        @click="guestPaymentMethod = '{{ $pm->value }}'; if (guestPaymentMethod === 'cash') guestPaymentRef = ''"
+                                        :class="guestPaymentMethod === '{{ $pm->value }}'
+                                            ? 'border-forest bg-forest text-white font-semibold'
+                                            : 'border-sage bg-white text-charcoal hover:border-pine'"
+                                        class="rounded-md border px-2.5 py-1.5 text-xs transition"
+                                        style="touch-action: manipulation;"
+                                    >
+                                        {{ $pm->label() }}
+                                    </button>
+                                @endforeach
+                            </div>
+                            <x-input-error :messages="$errors->get('resPaymentMethod')" class="mt-1" />
+                        </div>
+
+                        <div x-cloak x-show="guestPaymentMethod !== 'cash'">
+                            <x-input-label value="Reference Number" />
+                            <x-text-input
+                                x-model="guestPaymentRef"
+                                name="resPaymentReference"
+                                type="text"
+                                maxlength="80"
+                                placeholder="Enter GCash / Bank / QR ref no."
+                                class="mt-1 block w-full text-xs {{ $errors->has('resPaymentReference') ? '!border-red-500 !bg-red-50/40 focus:!border-red-500 focus:!ring-red-500' : '' }}"
+                            />
+                            <x-input-error :messages="$errors->get('resPaymentReference')" class="mt-1" />
                         </div>
 
                         <div>
@@ -589,120 +661,11 @@ new class extends Component
                         </div>
 
                         <x-primary-button class="w-full text-xs" wire:loading.attr="disabled" wire:target="submitWalkInReservation">
-                            <span wire:loading.remove wire:target="submitWalkInReservation">Lock & Confirm Reservation</span>
+                            <span wire:loading.remove wire:target="submitWalkInReservation">Lock & Confirm Walk-In</span>
                             <span wire:loading wire:target="submitWalkInReservation">Locking Slots…</span>
                         </x-primary-button>
                     </form>
                 </div>
-            </div>
-
-            <!-- WAITING LIST QUEUE -->
-            <div class="rounded-lg border border-sage bg-surface p-4 sm:p-5">
-                <div class="flex items-center justify-between">
-                    <div>
-                        <h2 class="text-base font-semibold text-forest">Waiting List Queue</h2>
-                        <p class="text-xs text-charcoal/60">Queue guests when tables are full</p>
-                    </div>
-                    <span class="rounded-full bg-forest px-2.5 py-0.5 text-xs font-semibold tabular-nums text-white">
-                        {{ $waitingEntries->count() }} waiting
-                    </span>
-                </div>
-
-                @if ($waitingEntries->isNotEmpty())
-                    <div class="mt-3 space-y-2.5">
-                        @foreach ($waitingEntries as $idx => $entry)
-                            <div class="rounded-lg border border-sage bg-white p-3 text-xs shadow-sm">
-                                <div class="flex items-start justify-between gap-2">
-                                    <div>
-                                        <span class="font-semibold text-forest">#{{ $idx + 1 }} · {{ $entry->customer_name }}</span>
-                                        <div class="mt-0.5 text-[11px] text-charcoal/65">
-                                            {{ $entry->party_size }} pax
-                                            · {{ $entry->preferred_type ? $entry->preferred_type->label() : 'Any Table' }}
-                                            @if ($entry->customer_mobile)
-                                                · {{ $entry->customer_mobile }}
-                                            @endif
-                                        </div>
-                                        @if ($entry->notes)
-                                            <div class="mt-0.5 text-[11px] text-charcoal/55">{{ $entry->notes }}</div>
-                                        @endif
-                                    </div>
-                                    <button
-                                        type="button"
-                                        wire:click="cancelWaitingEntry({{ $entry->id }})"
-                                        class="text-[11px] text-charcoal/45 hover:text-red-700"
-                                    >
-                                        Remove
-                                    </button>
-                                </div>
-
-                                @if ($vacantTables->isNotEmpty())
-                                    <div class="mt-2.5 flex items-center gap-1.5 border-t border-sage pt-2">
-                                        <select
-                                            wire:model="seatTableChoice.{{ $entry->id }}"
-                                            class="block w-full rounded-md border-sage bg-canvas py-1 pl-2 pr-6 text-xs text-charcoal focus:border-pine focus:ring-pine"
-                                        >
-                                            <option value="">Choose vacant table...</option>
-                                            @foreach ($vacantTables as $vt)
-                                                <option value="{{ $vt->id }}">{{ $vt->name }} ({{ $vt->type->label() }})</option>
-                                            @endforeach
-                                        </select>
-                                        <button
-                                            type="button"
-                                            wire:click="seatWaitingEntry({{ $entry->id }})"
-                                            wire:loading.attr="disabled"
-                                            class="shrink-0 rounded-md bg-forest px-2.5 py-1 text-xs font-medium text-white hover:bg-pine disabled:opacity-50"
-                                        >
-                                            Seat Now
-                                        </button>
-                                    </div>
-                                    @error("seat_{$entry->id}")
-                                        <div class="mt-1 text-[11px] text-red-700">{{ $message }}</div>
-                                    @enderror
-                                @else
-                                    <div class="mt-2 text-[11px] text-amber-700">All 5 tables currently occupied</div>
-                                @endif
-                            </div>
-                        @endforeach
-                    </div>
-                @else
-                    <div class="mt-3 rounded-lg border border-sage bg-white p-3.5 text-center text-xs text-charcoal/50">
-                        Queue is currently empty.
-                    </div>
-                @endif
-
-                <form wire:submit="addToWaitingList" novalidate class="mt-4 space-y-2.5 border-t border-sage pt-4">
-                    <div class="text-xs font-semibold uppercase tracking-wide text-charcoal/70">Add Party to Queue</div>
-
-                    <div class="grid grid-cols-3 gap-2">
-                        <div class="col-span-2">
-                            <x-text-input wire:model="waitCustomerName" type="text" placeholder="Guest name" class="block w-full text-xs" />
-                            <x-input-error :messages="$errors->get('waitCustomerName')" class="mt-1" />
-                        </div>
-                        <div>
-                            <x-text-input wire:model="waitPartySize" type="number" placeholder="Pax" class="block w-full text-xs tabular-nums" />
-                            <x-input-error :messages="$errors->get('waitPartySize')" class="mt-1" />
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                        <div>
-                            <x-text-input wire:model="waitCustomerMobile" type="tel" inputmode="tel" maxlength="13" placeholder="09XX (optional)" class="block w-full text-xs" />
-                            <x-input-error :messages="$errors->get('waitCustomerMobile')" class="mt-1" />
-                        </div>
-                        <select wire:model="waitPreferredType" class="rounded-lg border-sage bg-white text-xs text-charcoal focus:border-pine focus:ring-pine">
-                            <option value="">Any Table</option>
-                            <option value="standard">Standard</option>
-                            <option value="vip">VIP Room</option>
-                        </select>
-                    </div>
-
-                    <x-text-input wire:model="waitNotes" type="text" placeholder="Notes (optional)" class="block w-full text-xs" />
-
-                    <x-secondary-button type="submit" class="w-full text-xs" wire:loading.attr="disabled" wire:target="addToWaitingList">
-                        <span wire:loading.remove wire:target="addToWaitingList">+ Join Waiting List</span>
-                        <span wire:loading wire:target="addToWaitingList">Adding…</span>
-                    </x-secondary-button>
-                </form>
             </div>
         </div>
     </div>
