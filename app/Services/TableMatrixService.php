@@ -132,10 +132,19 @@ class TableMatrixService
 
                 $tableSegments = $segments->get($table->id, collect());
                 $activeSegment = $tableSegments->first(function (SessionSegment $seg) use ($slotStart, $slotEnd, $now): bool {
-                    $segStart = CarbonImmutable::instance($seg->started_at);
-                    $segEnd = $seg->ended_at ? CarbonImmutable::instance($seg->ended_at) : max($now->addMinute(), $segStart->addMinute());
+                    if ($seg->ended_at !== null) {
+                        return false;
+                    }
 
-                    return $seg->ended_at === null && $segStart->lt($slotEnd) && $segEnd->gt($slotStart);
+                    $segStart = CarbonImmutable::instance($seg->started_at)->setTimezone(config('app.timezone'));
+                    $scheduledEnd = $seg->session?->scheduled_end_at
+                        ? CarbonImmutable::instance($seg->session->scheduled_end_at)->setTimezone(config('app.timezone'))
+                        : null;
+                    $segEnd = $scheduledEnd !== null
+                        ? max($scheduledEnd, $now->addMinute(), $segStart->addMinute())
+                        : max($now->addMinute(), $segStart->addMinute());
+
+                    return $segStart->lt($slotEnd) && $segEnd->gt($slotStart);
                 });
 
                 if ($activeSegment !== null) {
@@ -280,10 +289,23 @@ class TableMatrixService
                     }
 
                     $slotStart = Shift::slotStart($shiftDate, $hour);
-                    $openSegmentConflict = SessionSegment::query()
+                    $openSegments = SessionSegment::query()
+                        ->with('session')
                         ->where('billiard_table_id', $tableId)
                         ->whereNull('ended_at')
-                        ->exists() && $now->gte($slotStart) && $now->lt($slotEnd);
+                        ->get();
+
+                    $openSegmentConflict = $openSegments->contains(function (SessionSegment $seg) use ($slotStart, $slotEnd, $now): bool {
+                        $segStart = CarbonImmutable::instance($seg->started_at)->setTimezone(config('app.timezone'));
+                        $scheduledEnd = $seg->session?->scheduled_end_at
+                            ? CarbonImmutable::instance($seg->session->scheduled_end_at)->setTimezone(config('app.timezone'))
+                            : null;
+                        $segEnd = $scheduledEnd !== null
+                            ? max($scheduledEnd, $now->addMinute(), $segStart->addMinute())
+                            : max($now->addMinute(), $segStart->addMinute());
+
+                        return $segStart->lt($slotEnd) && $segEnd->gt($slotStart);
+                    });
 
                     if ($openSegmentConflict) {
                         throw ValidationException::withMessages([
