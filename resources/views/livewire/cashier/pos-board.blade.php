@@ -145,6 +145,13 @@ new class extends Component
         $this->flashBanner = "Switched {$updated->customer_name} to Open Time — live timer now active from {$updated->started_at->format('g:i A')}.";
     }
 
+    public function extendSession(int $sessionId, TableSessionService $sessionService, int $hours = 1): void
+    {
+        $session = TableSession::query()->findOrFail($sessionId);
+        $updated = $sessionService->extendSession($session, $hours);
+        $this->flashBanner = "Extended {$updated->customer_name} by {$hours} hr — ends at {$updated->scheduled_end_at?->format('g:i A')}.";
+    }
+
     public function confirmTransferQuick(int $sessionId, int $destinationTableId, TableSessionService $sessionService): void
     {
         if ($destinationTableId <= 0) {
@@ -552,6 +559,7 @@ new class extends Component
     {
         $matrixService->releaseExpiredHoldsThrottled();
         $sessionService->autoCompleteExpiredFixedSessions();
+        $sessionService->activateDueReservations(actor: auth()->user());
         $shiftDate = Shift::today();
         $currentSlotHour = $matrixService->currentSlotHour();
 
@@ -697,10 +705,34 @@ new class extends Component
             ->orderBy('id')
             ->get();
 
+        $upcomingConflictByTableId = [];
+        $nowManila = \Carbon\CarbonImmutable::now(config('app.timezone'));
+        $shiftClose = Shift::closesAt($shiftDate);
+        foreach ($activeByTableId as $tId => $pair) {
+            $sess = $pair['session'];
+            $tbl = $tablesById->get($tId);
+            if ($tbl !== null && ! $sess->is_open_time) {
+                $conflictSlot = $sessionService->findConflictingReservationSlot(
+                    table: $tbl,
+                    excludedReservationId: $sess->reservation_id,
+                    windowStart: $nowManila,
+                    windowEnd: $shiftClose,
+                );
+                if ($conflictSlot !== null && $conflictSlot->reservation !== null) {
+                    $upcomingConflictByTableId[$tId] = [
+                        'label' => Shift::slotLabel((int) $conflictSlot->slot_hour),
+                        'code' => $conflictSlot->reservation->code,
+                        'customer' => $conflictSlot->reservation->customer_name,
+                    ];
+                }
+            }
+        }
+
         return [
             'shiftDate' => $shiftDate,
             'tables' => $tables,
             'activeByTableId' => $activeByTableId,
+            'upcomingConflictByTableId' => $upcomingConflictByTableId,
             'vacantTables' => $vacantTables,
             'stoppedSessions' => $stoppedSessions,
             'currentSlotReservations' => $currentSlotReservations,
@@ -1190,6 +1222,10 @@ new class extends Component
         <div class="mb-5 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{{ $message }}</div>
     @enderror
 
+    @error('session')
+        <div class="mb-5 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">{{ $message }}</div>
+    @enderror
+
     <!-- SECTION 1: LIVE 5-TABLE FLOOR DECK -->
     <section>
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -1307,6 +1343,13 @@ new class extends Component
                                         <span class="text-charcoal/60">Fixed fee</span>
                                         <span class="font-semibold tabular-nums text-charcoal">₱{{ number_format($fixedFee, 2) }}</span>
                                     </div>
+
+                                    @if (isset($upcomingConflictByTableId[$table->id]))
+                                        @php $upConf = $upcomingConflictByTableId[$table->id]; @endphp
+                                        <div class="mt-1.5 rounded border border-amber bg-amber/20 px-2 py-1 text-[10px] font-medium text-charcoal">
+                                            Next booked: {{ $upConf['label'] }} ({{ $upConf['code'] }})
+                                        </div>
+                                    @endif
                                 @endif
 
                                 @if ($fnbSub > 0)
@@ -1375,12 +1418,12 @@ new class extends Component
                                 @if (! $activeSession->is_open_time)
                                     <button
                                         type="button"
-                                        wire:click="switchToOpenTime({{ $activeSession->id }})"
+                                        wire:click="extendSession({{ $activeSession->id }})"
                                         wire:loading.attr="disabled"
-                                        class="touch-manipulation rounded-lg bg-forest px-2.5 py-2 text-xs font-medium text-white transition hover:bg-pine disabled:opacity-50"
+                                        class="touch-manipulation rounded-lg border border-forest bg-white px-2.5 py-2 text-xs font-medium text-forest transition hover:bg-surface disabled:opacity-50"
                                     >
-                                        <span wire:loading.remove wire:target="switchToOpenTime({{ $activeSession->id }})">Open Time</span>
-                                        <span wire:loading wire:target="switchToOpenTime({{ $activeSession->id }})">Switching…</span>
+                                        <span wire:loading.remove wire:target="extendSession({{ $activeSession->id }})">+1 hr</span>
+                                        <span wire:loading wire:target="extendSession({{ $activeSession->id }})">Extending…</span>
                                     </button>
                                 @elseif ($activeSession->tab)
                                     @if ($selectedTab?->id === $activeSession->tab->id && $billingPreview)
@@ -1402,18 +1445,21 @@ new class extends Component
                                     @endif
                                 @endif
                             </div>
-                        @elseif ($slotRes && $slotRes->status === ReservationStatus::Confirmed && $slotRes->session === null)
-                            <button
-                                type="button"
-                                wire:click="checkInReservation({{ $slotRes->id }}, {{ $table->id }})"
-                                wire:loading.attr="disabled"
-                                class="w-full rounded-lg bg-forest px-3 py-2 text-xs font-medium text-white transition hover:bg-pine disabled:opacity-50"
-                            >
-                                Check In & Start Timer
-                            </button>
+
+                            @if (! $activeSession->is_open_time)
+                                <button
+                                    type="button"
+                                    wire:click="switchToOpenTime({{ $activeSession->id }})"
+                                    wire:loading.attr="disabled"
+                                    class="touch-manipulation w-full rounded-lg bg-forest px-2.5 py-2 text-xs font-medium text-white transition hover:bg-pine disabled:opacity-50"
+                                >
+                                    <span wire:loading.remove wire:target="switchToOpenTime({{ $activeSession->id }})">Open Time</span>
+                                    <span wire:loading wire:target="switchToOpenTime({{ $activeSession->id }})">Switching…</span>
+                                </button>
+                            @endif
                         @elseif ($slotRes)
                             <div class="rounded-lg border border-sage bg-canvas px-2.5 py-1.5 text-center text-[11px] text-charcoal/60">
-                                Locked for current slot
+                                {{ $slotRes->status === ReservationStatus::Confirmed ? 'Auto-starts at slot time' : 'Locked for current slot' }}
                             </div>
                         @else
                             <button

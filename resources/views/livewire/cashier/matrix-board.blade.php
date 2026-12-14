@@ -289,8 +289,12 @@ new class extends Component
     /**
      * @return array<string, mixed>
      */
-    public function with(TableMatrixService $matrixService): array
+    public function with(TableMatrixService $matrixService, TableSessionService $sessionService): array
     {
+        $matrixService->releaseExpiredHoldsThrottled();
+        $sessionService->autoCompleteExpiredFixedSessions();
+        $sessionService->activateDueReservations(actor: auth()->user());
+
         $todayShift = Shift::today();
         $matrix = $matrixService->buildMatrix($this->selectedDate);
 
@@ -518,15 +522,6 @@ new class extends Component
                                                     <div class="text-[10px] text-pine">{{ $cell['reservation_status_label'] }}</div>
 
                                                     <div class="mt-1.5 flex items-center gap-1">
-                                                        @if (! empty($cell['can_check_in']))
-                                                            <button
-                                                                type="button"
-                                                                wire:click="checkInFromMatrix({{ $cell['reservation_id'] }}, {{ $table->id }})"
-                                                                class="rounded bg-forest px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-pine"
-                                                            >
-                                                                Check In
-                                                            </button>
-                                                        @endif
                                                         <button
                                                             type="button"
                                                             wire:click="cancelReservation({{ $cell['reservation_id'] }})"

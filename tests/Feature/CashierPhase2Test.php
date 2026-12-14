@@ -326,4 +326,82 @@ class CashierPhase2Test extends TestCase
         $this->assertSame(WaitingListStatus::Seated, $entry->fresh()->status);
         $this->assertSame($session->id, $entry->fresh()->table_session_id);
     }
+
+    public function test_confirmed_reservation_auto_activates_on_slot_time_and_blocks_extend_or_open_time_when_next_slot_booked(): void
+    {
+        $cashier = User::factory()->cashier()->create();
+        $matrixService = app(TableMatrixService::class);
+        $sessionService = app(TableSessionService::class);
+        $table1 = BilliardTable::query()->where('name', 'Table 1')->firstOrFail();
+
+        $beforeSlot = CarbonImmutable::parse('2026-12-05 16:30:00', 'Asia/Manila');
+
+        // Confirmed reservation for 5:00 PM - 6:00 PM (slot 17)
+        $res5pm = $matrixService->createReservation(
+            slots: [
+                ['billiard_table_id' => $table1->id, 'shift_date' => '2026-12-05', 'slot_hour' => 17],
+            ],
+            customerName: 'Player Five',
+            customerMobile: '09171112222',
+            customerEmail: null,
+            source: ReservationSource::WalkIn,
+            status: ReservationStatus::Confirmed,
+            actor: $cashier,
+            now: $beforeSlot,
+        );
+
+        // Confirmed reservation for 6:00 PM - 7:00 PM (slot 18) on the SAME table
+        $res6pm = $matrixService->createReservation(
+            slots: [
+                ['billiard_table_id' => $table1->id, 'shift_date' => '2026-12-05', 'slot_hour' => 18],
+            ],
+            customerName: 'Player Six',
+            customerMobile: '09173334444',
+            customerEmail: null,
+            source: ReservationSource::WalkIn,
+            status: ReservationStatus::Confirmed,
+            actor: $cashier,
+            now: $beforeSlot,
+        );
+
+        // At 4:30 PM, nothing auto-activates yet
+        $this->assertSame(0, $sessionService->activateDueReservations($beforeSlot, $cashier));
+        $this->assertNull($res5pm->fresh()->session);
+
+        // At 5:02 PM, 5:00 PM reservation auto-activates onto Live Timers without manual check-in
+        $at502 = CarbonImmutable::parse('2026-12-05 17:02:00', 'Asia/Manila');
+        $this->assertSame(1, $sessionService->activateDueReservations($at502, $cashier));
+
+        $session = $res5pm->fresh()->session;
+        $this->assertNotNull($session);
+        $this->assertSame(SessionStatus::Active, $session->status);
+        $this->assertFalse($session->is_open_time);
+        $this->assertSame('18:00', $session->scheduled_end_at->setTimezone('Asia/Manila')->format('H:i'));
+
+        // Extending +1 hr is BLOCKED because 6:00 PM - 7:00 PM is already booked by Player Six
+        try {
+            $sessionService->extendSession($session, 1, $at502);
+            $this->fail('Expected ValidationException when extending into a booked slot.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('session', $e->errors());
+        }
+
+        // Switching to Open Time is ALSO BLOCKED because 6:00 PM - 7:00 PM is already booked
+        try {
+            $sessionService->switchToOpenTime($session, $at502);
+            $this->fail('Expected ValidationException when switching to Open Time with upcoming reservation.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('session', $e->errors());
+        }
+
+        // Once the 6:00 PM reservation is released, extending +1 hr and Open Time succeed
+        $matrixService->releaseReservation($res6pm, ReservationStatus::Cancelled);
+
+        $extended = $sessionService->extendSession($session, 1, $at502);
+        $this->assertSame('19:00', $extended->scheduled_end_at->setTimezone('Asia/Manila')->format('H:i'));
+
+        $openTime = $sessionService->switchToOpenTime($extended, $at502);
+        $this->assertTrue($openTime->is_open_time);
+        $this->assertNull($openTime->scheduled_end_at);
+    }
 }

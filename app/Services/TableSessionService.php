@@ -222,15 +222,38 @@ class TableSessionService
 
     /**
      * Switch a fixed-time session to Open Time so the live timer & prorated fee display from started_at.
+     * Blocked if the current table already has an upcoming reservation on this shift.
      */
-    public function switchToOpenTime(TableSession $session): TableSession
+    public function switchToOpenTime(TableSession $session, ?DateTimeInterface $now = null): TableSession
     {
-        return DB::transaction(function () use ($session): TableSession {
+        $this->matrixService->releaseExpiredHoldsThrottled($now);
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+
+        return DB::transaction(function () use ($session, $now): TableSession {
             /** @var TableSession $locked */
             $locked = TableSession::query()->lockForUpdate()->findOrFail($session->id);
 
             if ($locked->status !== SessionStatus::Active) {
                 throw ValidationException::withMessages(['session' => 'Only active sessions can switch to Open Time.']);
+            }
+
+            /** @var SessionSegment|null $currentSegment */
+            $currentSegment = $locked->segments()->with('table')->whereNull('ended_at')->lockForUpdate()->first();
+            if ($currentSegment !== null && $currentSegment->table !== null) {
+                $shiftDate = Shift::dateFor($now);
+                $conflict = $this->findConflictingReservationSlot(
+                    table: $currentSegment->table,
+                    excludedReservationId: $locked->reservation_id,
+                    windowStart: $now,
+                    windowEnd: Shift::closesAt($shiftDate),
+                );
+
+                if ($conflict !== null && $conflict->reservation !== null) {
+                    $label = Shift::slotLabel((int) $conflict->slot_hour);
+                    throw ValidationException::withMessages([
+                        'session' => "Cannot switch to Open Time — {$currentSegment->table->name} is already reserved for {$label} ({$conflict->reservation->code} · {$conflict->reservation->customer_name}).",
+                    ]);
+                }
             }
 
             $locked->update([
@@ -240,6 +263,212 @@ class TableSessionService
 
             return $locked->fresh(['segments.table', 'tab', 'reservation']);
         });
+    }
+
+    /**
+     * Extend a fixed-time session by N hour(s), blocked if the table is already reserved during the extended window.
+     */
+    public function extendSession(TableSession $session, int $hours = 1, ?DateTimeInterface $now = null): TableSession
+    {
+        $this->matrixService->releaseExpiredHoldsThrottled($now);
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+        $addHours = max(1, $hours);
+
+        return DB::transaction(function () use ($session, $addHours): TableSession {
+            /** @var TableSession $locked */
+            $locked = TableSession::query()->lockForUpdate()->findOrFail($session->id);
+
+            if ($locked->status !== SessionStatus::Active) {
+                throw ValidationException::withMessages(['session' => 'Only active sessions can be extended.']);
+            }
+
+            if ($locked->is_open_time) {
+                throw ValidationException::withMessages(['session' => 'This session is already on Open Time.']);
+            }
+
+            /** @var SessionSegment|null $currentSegment */
+            $currentSegment = $locked->segments()->with('table')->whereNull('ended_at')->lockForUpdate()->first();
+            if ($currentSegment === null || $currentSegment->table === null) {
+                throw ValidationException::withMessages(['session' => 'No active table segment found for this session.']);
+            }
+
+            $currentEnd = CarbonImmutable::instance(
+                $locked->scheduled_end_at ?? $currentSegment->started_at->addHour()
+            )->setTimezone(config('app.timezone'));
+            $newEnd = $currentEnd->addHours($addHours);
+
+            $conflict = $this->findConflictingReservationSlot(
+                table: $currentSegment->table,
+                excludedReservationId: $locked->reservation_id,
+                windowStart: $currentEnd,
+                windowEnd: $newEnd,
+            );
+
+            if ($conflict !== null && $conflict->reservation !== null) {
+                $label = Shift::slotLabel((int) $conflict->slot_hour);
+                throw ValidationException::withMessages([
+                    'session' => "Cannot extend — {$currentSegment->table->name} is already reserved for {$label} ({$conflict->reservation->code} · {$conflict->reservation->customer_name}).",
+                ]);
+            }
+
+            $locked->update([
+                'scheduled_end_at' => $newEnd,
+            ]);
+
+            return $locked->fresh(['segments.table', 'tab', 'reservation']);
+        });
+    }
+
+    /**
+     * Automatically activate Confirmed reservations whose scheduled slot has started so they appear on Live Timers without manual check-in.
+     */
+    public function activateDueReservations(?DateTimeInterface $now = null, ?User $actor = null): int
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
+        $currentSlotHour = $this->matrixService->currentSlotHour($now);
+
+        if ($currentSlotHour === null) {
+            return 0;
+        }
+
+        $shiftDate = Shift::dateFor($now)->toDateString();
+
+        $dueSlots = ReservationSlot::query()
+            ->with(['reservation.slots', 'table'])
+            ->whereDate('shift_date', $shiftDate)
+            ->where('slot_hour', $currentSlotHour)
+            ->whereNull('released_at')
+            ->whereHas('reservation', function ($q): void {
+                $q->where('status', ReservationStatus::Confirmed->value)
+                    ->whereDoesntHave('session');
+            })
+            ->get();
+
+        if ($dueSlots->isEmpty()) {
+            return 0;
+        }
+
+        $activated = 0;
+
+        foreach ($dueSlots as $slot) {
+            if ($slot->reservation === null || $slot->table === null) {
+                continue;
+            }
+
+            DB::transaction(function () use ($slot, $shiftDate, $currentSlotHour, $actor, &$activated): void {
+                /** @var BilliardTable|null $lockedTable */
+                $lockedTable = BilliardTable::query()->lockForUpdate()->find($slot->billiard_table_id);
+                if ($lockedTable === null || ! $lockedTable->is_active) {
+                    return;
+                }
+
+                $hasOpenSegment = SessionSegment::query()
+                    ->where('billiard_table_id', $lockedTable->id)
+                    ->whereNull('ended_at')
+                    ->exists();
+
+                if ($hasOpenSegment) {
+                    return;
+                }
+
+                /** @var Reservation|null $lockedRes */
+                $lockedRes = Reservation::query()->lockForUpdate()->find($slot->reservation_id);
+                if ($lockedRes === null || $lockedRes->status !== ReservationStatus::Confirmed || $lockedRes->session()->exists()) {
+                    return;
+                }
+
+                // Calculate contiguous reserved hours on this table starting from currentSlotHour
+                $reservedHours = ReservationSlot::query()
+                    ->where('reservation_id', $lockedRes->id)
+                    ->where('billiard_table_id', $lockedTable->id)
+                    ->whereDate('shift_date', $shiftDate)
+                    ->whereNull('released_at')
+                    ->orderBy('slot_hour')
+                    ->pluck('slot_hour')
+                    ->map(fn ($h) => (int) $h)
+                    ->all();
+
+                $lastContiguousHour = $currentSlotHour;
+                while (in_array($lastContiguousHour + 1, $reservedHours, true)) {
+                    $lastContiguousHour++;
+                }
+
+                $slotStart = Shift::slotStart($shiftDate, $currentSlotHour);
+                $scheduledEnd = Shift::slotStart($shiftDate, $lastContiguousHour)->addHour();
+
+                $openedBy = $actor?->id
+                    ?? $lockedRes->verified_by
+                    ?? $lockedRes->created_by
+                    ?? User::query()->value('id');
+
+                $session = TableSession::query()->create([
+                    'reservation_id' => $lockedRes->id,
+                    'customer_name' => $lockedRes->customer_name,
+                    'shift_date' => $shiftDate,
+                    'status' => SessionStatus::Active,
+                    'is_open_time' => false,
+                    'started_at' => $slotStart,
+                    'scheduled_end_at' => $scheduledEnd,
+                    'opened_by' => $openedBy,
+                    'notes' => $lockedRes->notes,
+                ]);
+
+                $session->segments()->create([
+                    'billiard_table_id' => $lockedTable->id,
+                    'hourly_rate' => $lockedTable->rateForHour($currentSlotHour),
+                    'started_at' => $slotStart,
+                ]);
+
+                Tab::query()->create([
+                    'code' => Tab::generateCode($shiftDate),
+                    'type' => TabType::Table,
+                    'table_session_id' => $session->id,
+                    'customer_name' => $lockedRes->customer_name,
+                    'shift_date' => $shiftDate,
+                    'status' => TabStatus::Open,
+                    'opened_by' => $openedBy,
+                ]);
+
+                $activated++;
+            });
+        }
+
+        return $activated;
+    }
+
+    /**
+     * Find the earliest active reservation slot on a table that overlaps [windowStart, windowEnd).
+     */
+    public function findConflictingReservationSlot(
+        BilliardTable $table,
+        ?int $excludedReservationId,
+        CarbonImmutable $windowStart,
+        CarbonImmutable $windowEnd,
+    ): ?ReservationSlot {
+        $shiftDate = Shift::dateFor($windowStart)->toDateString();
+
+        $slots = ReservationSlot::query()
+            ->with('reservation')
+            ->where('billiard_table_id', $table->id)
+            ->whereDate('shift_date', $shiftDate)
+            ->whereNull('released_at')
+            ->when($excludedReservationId !== null, fn ($q) => $q->where('reservation_id', '!=', $excludedReservationId))
+            ->orderBy('slot_hour')
+            ->get();
+
+        foreach ($slots as $slot) {
+            if ($slot->reservation === null) {
+                continue;
+            }
+            $slotStart = Shift::slotStart($shiftDate, (int) $slot->slot_hour);
+            $slotEnd = $slotStart->addHour();
+
+            if ($slotStart->lt($windowEnd) && $slotEnd->gt($windowStart)) {
+                return $slot;
+            }
+        }
+
+        return null;
     }
 
     /**
