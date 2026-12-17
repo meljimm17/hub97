@@ -172,12 +172,10 @@ class CashierVoltBoardsTest extends TestCase
 
         $this->assertSame(WaitingListStatus::Seated, $entry->fresh()->status);
 
-        // Stock board filters
+        // Stock board shows Bar & Equipment items only (Kitchen items are managed on /kitchen/stock)
         Volt::test('cashier.stock-board')
-            ->set('stationFilter', 'bar')
             ->assertSee('San Miguel Pale Pilsen Can')
-            ->set('stationFilter', 'kitchen')
-            ->assertSee('Meltique Beef Ribeye (200g)')
+            ->assertDontSee('Meltique Beef Ribeye (200g)')
             ->set('lowStockOnly', true)
             ->assertOk();
     }

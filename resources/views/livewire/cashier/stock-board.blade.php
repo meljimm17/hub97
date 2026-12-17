@@ -2,13 +2,13 @@
 
 use App\Enums\Station;
 use App\Enums\StockMovementType;
-use App\Support\InputRules;
 use App\Models\AuditLog;
 use App\Models\InventoryItem;
 use App\Models\MenuCategory;
 use App\Models\MenuIngredient;
 use App\Models\MenuItem;
 use App\Models\StockMovement;
+use App\Support\InputRules;
 use App\Support\Shift;
 use Illuminate\Support\Facades\DB;
 use Livewire\Volt\Component;
@@ -305,7 +305,7 @@ new class extends Component
         AuditLog::record(
             'Menu',
             'bar_recipe_created',
-            "Barista created drink \"{$menuItem->name}\" (₱" . number_format((float) $menuItem->price, 2) . ').',
+            "Barista created drink \"{$menuItem->name}\" (₱".number_format((float) $menuItem->price, 2).').',
             $menuItem,
         );
 
@@ -329,10 +329,9 @@ new class extends Component
         $items = InventoryItem::query()
             ->with(['menuIngredients.menuItem'])
             ->where('is_archived', false)
-            ->when($this->stationFilter !== 'all', fn ($q) => $q->where('station', $this->stationFilter))
+            ->where('station', Station::Bar->value)
             ->when($this->lowStockOnly, fn ($q) => $q->whereColumn('stock_qty', '<=', 'min_qty'))
             ->when(trim($this->search) !== '', fn ($q) => $q->where('name', 'like', '%'.trim($this->search).'%'))
-            ->orderBy('station')
             ->orderBy('name')
             ->get();
 
@@ -341,6 +340,7 @@ new class extends Component
         $movements = StockMovement::query()
             ->with(['inventoryItem', 'user'])
             ->whereDate('shift_date', $shiftDate->toDateString())
+            ->whereHas('inventoryItem', fn ($q) => $q->where('station', Station::Bar->value))
             ->latest('id')
             ->limit(25)
             ->get();
@@ -420,8 +420,8 @@ new class extends Component
 
     <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
-            <h1 class="text-lg font-semibold tracking-tight text-forest">Live Bar & Kitchen Stock Monitor</h1>
-            <p class="text-xs text-charcoal/60">Auto-deducted on POS round confirmation · Add Bar/Coffee ingredients (ml/g/tbsp) &amp; drink recipes</p>
+            <h1 class="text-lg font-semibold tracking-tight text-forest">Live Bar &amp; Equipment Stock Monitor</h1>
+            <p class="text-xs text-charcoal/60">Auto-deducted on POS round confirmation · Bar drinks, coffee ingredients, and billiard equipment</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -458,16 +458,6 @@ new class extends Component
                 </svg>
                 <span>End of Shift Report (PDF)</span>
             </a>
-            @foreach (['all' => 'All Stations', 'bar' => 'Bar Stock', 'kitchen' => 'Kitchen Stock'] as $key => $label)
-                <button
-                    type="button"
-                    @click="station = '{{ $key }}'"
-                    :class="station === '{{ $key }}' ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
-                    class="rounded-lg px-3 py-1.5 text-xs font-medium transition"
-                >
-                    {{ $label }}
-                </button>
-            @endforeach
 
             <button
                 type="button"

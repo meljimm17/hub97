@@ -29,10 +29,11 @@ new class extends Component
         $counts = DB::selectOne(
             'SELECT
                 (SELECT COUNT(*) FROM reservations WHERE status = ?) AS pending_res,
-                (SELECT COUNT(*) FROM inventory_items WHERE is_archived = false AND stock_qty <= min_qty) AS low_stock,
+                (SELECT COUNT(*) FROM inventory_items WHERE is_archived = false AND station = ? AND stock_qty <= min_qty) AS low_bar_stock,
                 (SELECT COUNT(*) FROM order_items oi INNER JOIN orders o ON o.id = oi.order_id WHERE o.status = ? AND oi.station = ? AND oi.kitchen_status = ?) AS preparing_kitchen',
             [
                 ReservationStatus::PendingVerification->value,
+                Station::Bar->value,
                 OrderStatus::Confirmed->value,
                 Station::Kitchen->value,
                 KitchenStatus::Preparing->value,
@@ -40,7 +41,7 @@ new class extends Component
         );
 
         $pendingRes = (int) ($counts->pending_res ?? 0);
-        $lowStock = (int) ($counts->low_stock ?? 0);
+        $lowStock = (int) ($counts->low_bar_stock ?? 0);
         $preparingKitchen = (int) ($counts->preparing_kitchen ?? 0);
 
         $adminLinks = [];
