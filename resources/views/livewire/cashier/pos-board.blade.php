@@ -1038,29 +1038,45 @@ new class extends Component
 
             return [...std, ...cust];
         },
-        bucketUnits() {
-            const units = [];
+        bucketUnitsByPrice() {
+            const byPrice = {};
             for (const l of this.draftLines()) {
                 if (!l.bucketEligible) continue;
+                const priceKey = Number(l.price || 0).toFixed(2);
                 const disc = Math.max(0, Number(l.bucketDiscount || 0));
+                if (!byPrice[priceKey]) byPrice[priceKey] = [];
                 for (let i = 0; i < l.qty; i++) {
-                    units.push(disc);
+                    byPrice[priceKey].push(disc);
                 }
             }
-            return units;
+            return byPrice;
+        },
+        bucketGroups() {
+            const groups = [];
+            for (const [priceKey, units] of Object.entries(this.bucketUnitsByPrice())) {
+                const count = Math.floor(units.length / 6);
+                if (count <= 0) continue;
+                let disc = 0;
+                for (let g = 0; g < count; g++) {
+                    const slice = units.slice(g * 6, g * 6 + 6);
+                    disc += Math.min(...slice);
+                }
+                const numPrice = Number(priceKey);
+                const priceLabel = Number.isInteger(numPrice) ? ('₱' + numPrice) : this.formatPeso(numPrice);
+                groups.push({
+                    priceKey,
+                    priceLabel,
+                    count,
+                    discount: Math.round(disc * 100) / 100,
+                });
+            }
+            return groups;
         },
         bucketCount() {
-            return Math.floor(this.bucketUnits().length / 6);
+            return this.bucketGroups().reduce((s, g) => s + g.count, 0);
         },
         bucketDiscountAmount() {
-            const units = this.bucketUnits();
-            const count = Math.floor(units.length / 6);
-            let total = 0;
-            for (let g = 0; g < count; g++) {
-                const slice = units.slice(g * 6, g * 6 + 6);
-                total += Math.min(...slice);
-            }
-            return Math.round(total * 100) / 100;
+            return Math.round(this.bucketGroups().reduce((s, g) => s + g.discount, 0) * 100) / 100;
         },
         draftSubtotal() {
             const raw = this.draftLines().reduce((sum, l) => sum + l.total, 0);
@@ -1938,9 +1954,13 @@ new class extends Component
                                     </template>
                                 </div>
 
-                                <div x-cloak x-show="bucketCount() > 0" class="mt-2.5 flex items-center justify-between rounded-lg border border-lime bg-lime/15 px-3 py-1.5 text-xs font-semibold text-forest">
-                                    <span x-text="'Bucket (6 pcs) × ' + bucketCount() + ' · Bucket Discount'"></span>
-                                    <span class="tabular-nums" x-text="'−' + formatPeso(bucketDiscountAmount())"></span>
+                                <div x-cloak x-show="bucketGroups().length > 0" class="mt-2.5 space-y-1.5">
+                                    <template x-for="bg in bucketGroups()" :key="bg.priceKey">
+                                        <div class="flex items-center justify-between rounded-lg border border-lime bg-lime/15 px-3 py-1.5 text-xs font-semibold text-forest">
+                                            <span x-text="'Bucket (6 pcs · ' + bg.priceLabel + ') × ' + bg.count + ' · Bucket Discount'"></span>
+                                            <span class="tabular-nums" x-text="'−' + formatPeso(bg.discount)"></span>
+                                        </div>
+                                    </template>
                                 </div>
 
                                 <div class="mt-3 flex items-center justify-between border-t border-sage pt-3">

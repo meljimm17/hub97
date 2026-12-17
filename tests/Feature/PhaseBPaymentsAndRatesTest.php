@@ -326,19 +326,29 @@ class PhaseBPaymentsAndRatesTest extends TestCase
         $this->assertSame('20.00', $o8->bucket_discount);
         $this->assertSame(740.00, $o8->subtotal());
 
-        // 4) Mixed 3 × ₱95 (disc 20) + 3 × ₱90 (disc 15) -> lowest bucket_discount = ₱15.00, net ₱540.00
-        $tab4 = $posService->openCounterTab('Mixed Bucket', $cashier);
-        $oMix = $posService->confirmRound($tab4, [
+        // 4) Mixed different prices (3 × ₱95 + 3 × ₱90) -> 0 buckets, ₱0.00 discount, net ₱555.00
+        $tab4 = $posService->openCounterTab('Mixed Different Prices', $cashier);
+        $oMixDiff = $posService->confirmRound($tab4, [
             ['menu_item_id' => $sml->id, 'quantity' => 3],
             ['menu_item_id' => $pale->id, 'quantity' => 3],
         ], $cashier);
-        $this->assertSame(1, $oMix->bucket_count);
-        $this->assertSame('15.00', $oMix->bucket_discount);
-        $this->assertSame(540.00, $oMix->subtotal());
+        $this->assertSame(0, $oMixDiff->bucket_count);
+        $this->assertSame('0.00', $oMixDiff->bucket_discount);
+        $this->assertSame(555.00, $oMixDiff->subtotal());
+
+        // 4b) Mixed same price (3 × San Miguel Light ₱95 + 3 × Red Horse ₱95) -> 1 bucket, ₱20.00 discount, net ₱550.00
+        $tab4b = $posService->openCounterTab('Mixed Same Price Bucket', $cashier);
+        $oMixSame = $posService->confirmRound($tab4b, [
+            ['menu_item_id' => $sml->id, 'quantity' => 3],
+            ['menu_item_id' => $redHorse->id, 'quantity' => 3],
+        ], $cashier);
+        $this->assertSame(1, $oMixSame->bucket_count);
+        $this->assertSame('20.00', $oMixSame->bucket_discount);
+        $this->assertSame(550.00, $oMixSame->subtotal());
 
         // 5) Voiding restores all 3 + 3 bottles
         $smlStockBeforeVoid = (float) $smlBottle->fresh()->stock_qty;
-        $posService->voidOrder($oMix, $cashier, 'Customer cancelled');
+        $posService->voidOrder($oMixDiff, $cashier, 'Customer cancelled');
         $this->assertEqualsWithDelta($smlStockBeforeVoid + 3, (float) $smlBottle->fresh()->stock_qty, 0.001);
     }
 

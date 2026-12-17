@@ -123,7 +123,7 @@ class PosOrderService
 
             // Aggregate total required stock per inventory_item_id across all items & add-ons in the round
             $requiredByIngredient = [];
-            $bucketDiscountsPool = [];
+            $bucketDiscountsByPrice = [];
             foreach ($cleanLines as $line) {
                 /** @var MenuItem|null $menuItem */
                 $menuItem = $menuItems->get($line['menu_item_id']);
@@ -132,9 +132,10 @@ class PosOrderService
                 }
 
                 if ($menuItem->is_bucket_eligible) {
+                    $priceKey = number_format((float) $menuItem->price, 2, '.', '');
                     $unitDiscount = max(0.0, (float) ($menuItem->bucket_discount ?? 0));
                     for ($i = 0; $i < $line['quantity']; $i++) {
-                        $bucketDiscountsPool[] = $unitDiscount;
+                        $bucketDiscountsByPrice[$priceKey][] = $unitDiscount;
                     }
                 }
 
@@ -185,11 +186,15 @@ class PosOrderService
 
             $nextRound = ((int) $lockedTab->orders()->max('round_no')) + 1;
 
-            $bucketCount = intdiv(count($bucketDiscountsPool), 6);
+            $bucketCount = 0;
             $totalBucketDiscount = 0.0;
-            for ($g = 0; $g < $bucketCount; $g++) {
-                $group = array_slice($bucketDiscountsPool, $g * 6, 6);
-                $totalBucketDiscount = round($totalBucketDiscount + min($group), 2);
+            foreach ($bucketDiscountsByPrice as $tierUnits) {
+                $tierBuckets = intdiv(count($tierUnits), 6);
+                $bucketCount += $tierBuckets;
+                for ($g = 0; $g < $tierBuckets; $g++) {
+                    $group = array_slice($tierUnits, $g * 6, 6);
+                    $totalBucketDiscount = round($totalBucketDiscount + min($group), 2);
+                }
             }
 
             $order = $lockedTab->orders()->create([
