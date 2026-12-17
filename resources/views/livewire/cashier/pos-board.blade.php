@@ -728,11 +728,16 @@ new class extends Component
             }
         }
 
+        $pendingVerificationCount = Reservation::query()
+            ->where('status', ReservationStatus::PendingVerification->value)
+            ->count();
+
         return [
             'shiftDate' => $shiftDate,
             'tables' => $tables,
             'activeByTableId' => $activeByTableId,
             'upcomingConflictByTableId' => $upcomingConflictByTableId,
+            'pendingVerificationCount' => $pendingVerificationCount,
             'vacantTables' => $vacantTables,
             'stoppedSessions' => $stoppedSessions,
             'currentSlotReservations' => $currentSlotReservations,
@@ -1110,6 +1115,33 @@ new class extends Component
 >
     <script type="application/json" id="pos-catalog-data">@json($catalogJs)</script>
     <x-flash-banner :message="$flashBanner" type="success" />
+
+    @if ($pendingVerificationCount > 0)
+        <div class="mb-5 rounded-lg border border-amber bg-amber/15 px-4 py-3 shadow-sm">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <span class="inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-forest px-2 text-xs font-bold tabular-nums text-white">
+                        {{ $pendingVerificationCount }}
+                    </span>
+                    <div>
+                        <h2 class="text-sm font-semibold text-forest">
+                            Pending Online Payment Verification ({{ $pendingVerificationCount }})
+                        </h2>
+                        <p class="text-xs text-charcoal/75">
+                            Online reservation proof(s) waiting for review so the table can be confirmed.
+                        </p>
+                    </div>
+                </div>
+                <a
+                    href="{{ route('cashier.reservations') }}"
+                    wire:navigate.hover
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-pine"
+                >
+                    Inspect &amp; Verify →
+                </a>
+            </div>
+        </div>
+    @endif
 
     @if ($readyToServeItems->isNotEmpty())
         <div class="mb-5 rounded-lg border-2 border-selected bg-selected/10 p-4 shadow-sm">

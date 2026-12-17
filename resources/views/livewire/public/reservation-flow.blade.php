@@ -216,7 +216,7 @@ new class extends Component
     public function with(TableMatrixService $matrixService): array
     {
         $todayShift = Shift::today();
-        $matrix = $matrixService->buildMatrix($this->selectedDate);
+        $matrix = $matrixService->buildMatrix($this->selectedDate, forOnlinePublic: true);
 
         $mobileDays = [];
         for ($i = 0; $i < 14; $i++) {
@@ -589,9 +589,15 @@ new class extends Component
                             <span class="h-2.5 w-2.5 rounded-full bg-charcoal/40"></span> Booked
                         </span>
                         <span class="inline-flex items-center gap-1.5">
+                            <span class="h-2.5 w-2.5 rounded-full bg-amber"></span> Walk-In Only (&lt;1 hr)
+                        </span>
+                        <span class="inline-flex items-center gap-1.5">
                             <span class="h-2.5 w-2.5 rounded-full border border-charcoal/40 bg-transparent"></span> Closed
                         </span>
                     </div>
+                    <p class="mt-2 text-[11px] text-charcoal/65">
+                        Online reservations require at least 1 hour advance notice. Slots starting within 1 hour are available for walk-in at the counter.
+                    </p>
 
                     @error('slots')
                         <div class="mt-3 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800">{{ $message }}</div>
@@ -661,6 +667,11 @@ new class extends Component
                                                     <div class="rounded-md border border-sage/70 bg-charcoal/10 px-2.5 py-2.5 text-charcoal/50">
                                                         <div class="font-medium">Booked</div>
                                                         <div class="text-[10px] tabular-nums">Unavailable</div>
+                                                    </div>
+                                                @elseif ($cell['state'] === 'walk_in_only')
+                                                    <div class="rounded-md border border-amber/60 bg-amber/10 px-2.5 py-2.5 text-charcoal/70">
+                                                        <div class="font-medium text-charcoal/85">Walk-In Only</div>
+                                                        <div class="text-[10px]">Within 1 hr · Counter</div>
                                                     </div>
                                                 @else
                                                     <div class="rounded-md border border-sage/60 bg-surface/40 px-2.5 py-2.5 text-charcoal/40">

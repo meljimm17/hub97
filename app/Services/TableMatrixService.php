@@ -83,7 +83,7 @@ class TableMatrixService
      *     cells: array<int, array<int, array<string, mixed>>>
      * }
      */
-    public function buildMatrix(DateTimeInterface|string $shiftDate, ?DateTimeInterface $now = null): array
+    public function buildMatrix(DateTimeInterface|string $shiftDate, ?DateTimeInterface $now = null, bool $forOnlinePublic = false): array
     {
         $this->releaseExpiredHoldsThrottled($now);
         $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(config('app.timezone'));
@@ -189,6 +189,16 @@ class TableMatrixService
                     continue;
                 }
 
+                if ($forOnlinePublic && $slotStart->lt($now->addHour())) {
+                    $cells[$hour][$table->id] = [
+                        'state' => 'walk_in_only',
+                        'label' => 'Walk-In Only',
+                        'rate' => $table->rateForHour($hour),
+                    ];
+
+                    continue;
+                }
+
                 $cells[$hour][$table->id] = [
                     'state' => 'available',
                     'label' => 'Available',
@@ -268,10 +278,17 @@ class TableMatrixService
                         throw ValidationException::withMessages(['slots' => 'Selected billiard table is unavailable.']);
                     }
 
-                    $slotEnd = Shift::slotStart($shiftDate, $hour)->addHour();
+                    $slotStart = Shift::slotStart($shiftDate, $hour);
+                    $slotEnd = $slotStart->addHour();
                     if ($slotEnd->lte($now)) {
                         throw ValidationException::withMessages([
                             'slots' => "{$table->name} ({$shiftDate} ".Shift::slotLabel($hour).') has already passed.',
+                        ]);
+                    }
+
+                    if ($source === ReservationSource::Online && $slotStart->lt($now->addHour())) {
+                        throw ValidationException::withMessages([
+                            'slots' => "{$table->name} ({$shiftDate} ".Shift::slotLabel($hour).') requires at least 1 hour advance notice for online reservations. Please visit the counter for walk-in play.',
                         ]);
                     }
 
@@ -288,7 +305,6 @@ class TableMatrixService
                         ]);
                     }
 
-                    $slotStart = Shift::slotStart($shiftDate, $hour);
                     $openSegments = SessionSegment::query()
                         ->with('session')
                         ->where('billiard_table_id', $tableId)
