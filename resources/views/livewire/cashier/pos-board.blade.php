@@ -1211,7 +1211,7 @@ new class extends Component
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
                     <h2 class="text-sm font-semibold text-forest">Bar &amp; Coffee Queue ({{ $barPendingItems->count() }})</h2>
-                    <p class="text-xs text-charcoal/70">Prepare drinks or espresso first to unlock Serve.</p>
+                    <p class="text-xs text-charcoal/70">Drinks and coffee to prepare. Tap Done once served.</p>
                 </div>
             </div>
 
@@ -1221,45 +1221,24 @@ new class extends Component
                         $bTab = $barItem->order?->tab;
                         $bSeg = $bTab?->tableSession?->segments?->sortByDesc('id')->first();
                         $bTarget = $bSeg?->table?->name ? "{$bSeg->table->name} · {$bTab->customer_name}" : ($bTab?->customer_name ?? 'Counter');
-                        $barPrepared = $barItem->prepared_at !== null;
                     @endphp
                     <div class="flex items-center gap-3 rounded-lg border border-sage bg-white px-3 py-2 text-xs shadow-xs">
                         <div>
                             <div class="font-semibold text-charcoal">{{ $barItem->quantity }}× {{ $barItem->name }}</div>
+                            @if ($barItem->notes)
+                                <div class="text-[11px] font-medium text-pine">{{ $barItem->notes }}</div>
+                            @endif
                             <div class="text-[11px] text-charcoal/60">{{ $bTarget }}</div>
                         </div>
 
-                        <div class="flex items-center gap-1.5">
-                            @if (! $barPrepared)
-                                <button
-                                    type="button"
-                                    wire:click="prepareBarItem({{ $barItem->id }})"
-                                    class="rounded-md border border-amber bg-amber/25 px-2.5 py-1 text-[11px] font-semibold text-charcoal transition hover:bg-amber"
-                                >
-                                    Prepare
-                                </button>
-                            @else
-                                <span class="rounded-md border border-selected/30 bg-selected/15 px-2 py-1 text-[10px] font-semibold text-selected">
-                                    Preparing ✓
-                                </span>
-                            @endif
-
-                            <button
-                                type="button"
-                                wire:click="serveBarItem({{ $barItem->id }})"
-                                @disabled(! $barPrepared)
-                                @class([
-                                    'inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition',
-                                    'bg-forest text-white hover:bg-pine' => $barPrepared,
-                                    'cursor-not-allowed border border-sage bg-canvas text-charcoal/40' => ! $barPrepared,
-                                ])
-                            >
-                                @if (! $barPrepared)
-                                    <svg class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16 11V7a4 4 0 00-8 0v4M5 11h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2z" /></svg>
-                                @endif
-                                <span>Serve</span>
-                            </button>
-                        </div>
+                        <button
+                            type="button"
+                            wire:click="serveBarItem({{ $barItem->id }})"
+                            wire:loading.attr="disabled"
+                            class="touch-manipulation inline-flex items-center gap-1 rounded-md bg-forest px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-pine disabled:opacity-50"
+                        >
+                            Done ✓
+                        </button>
                     </div>
                 @endforeach
             </div>
