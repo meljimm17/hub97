@@ -3,6 +3,7 @@
 use App\Enums\Station;
 use App\Models\InventoryItem;
 use App\Models\MenuCategory;
+use App\Models\MenuItem;
 use App\Models\SupplyReceiving;
 use App\Services\KitchenService;
 use App\Support\Shift;
@@ -104,9 +105,29 @@ new class extends Component
             ];
         }
 
+        $kitchenDishes = MenuItem::query()
+            ->with(['category', 'menuIngredients.inventoryItem'])
+            ->where('is_archived', false)
+            ->where('is_active', true)
+            ->whereHas('category', fn ($q) => $q->where('station', Station::Kitchen->value))
+            ->orderBy('menu_category_id')
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $dishMeta = [];
+        foreach ($kitchenDishes as $dish) {
+            $dishMeta[$dish->id] = [
+                'soldOut' => $dish->isSoldOut(),
+                'search' => strtolower($dish->name.' '.($dish->category?->name ?? '')),
+            ];
+        }
+
         return [
             'shiftDate' => $shiftDate,
             'kitchenItems' => $kitchenItems,
+            'kitchenDishes' => $kitchenDishes,
+            'dishMeta' => $dishMeta,
             'kitchenCategories' => MenuCategory::query()
                 ->where('station', Station::Kitchen->value)
                 ->orderBy('sort_order')
@@ -124,9 +145,11 @@ new class extends Component
     x-on:receiving-recorded.window="resetForm()"
     x-on:raw-ingredient-created.window="newIngModal = false; newIngName = ''; newIngQty = ''; newIngMin = ''; newIngCost = ''; newIngCategories = []"
     x-data="{
+        viewMode: 'ingredients',
         lowOnly: false,
         q: '',
         meta: @js($itemsMeta),
+        dishMeta: @js($dishMeta),
         options: @js($selectOptions),
         supplier: '',
         notes: '',
@@ -143,6 +166,12 @@ new class extends Component
             const m = this.meta[id];
             if (!m) return true;
             if (this.lowOnly && !m.low) return false;
+            if (this.q.trim() !== '' && !m.search.includes(this.q.trim().toLowerCase())) return false;
+            return true;
+        },
+        showDish(id) {
+            const m = this.dishMeta[id];
+            if (!m) return true;
             if (this.q.trim() !== '' && !m.search.includes(this.q.trim().toLowerCase())) return false;
             return true;
         },
@@ -175,7 +204,7 @@ new class extends Component
             this.notes = '';
         }
     }"
-    x-effect="meta = @js($itemsMeta)"
+    x-effect="meta = @js($itemsMeta); dishMeta = @js($dishMeta)"
     class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8"
 >
     <x-flash-banner :message="$flashBanner" type="success" />
@@ -202,20 +231,29 @@ new class extends Component
 
                     <button
                         type="button"
-                        @click="lowOnly = false"
-                        :class="!lowOnly ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
+                        @click="viewMode = 'ingredients'; lowOnly = false"
+                        :class="viewMode === 'ingredients' && !lowOnly ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
                         class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
-                        All Stock ({{ $kitchenItems->count() }})
+                        Ingredients ({{ $kitchenItems->count() }})
                     </button>
 
                     <button
                         type="button"
-                        @click="lowOnly = true"
-                        :class="lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
+                        @click="viewMode = 'ingredients'; lowOnly = true"
+                        :class="viewMode === 'ingredients' && lowOnly ? 'bg-amber text-charcoal font-semibold' : 'border border-sage bg-white text-charcoal hover:border-amber'"
                         class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
                     >
                         Low Stock ({{ $lowCount }})
+                    </button>
+
+                    <button
+                        type="button"
+                        @click="viewMode = 'menu'; lowOnly = false"
+                        :class="viewMode === 'menu' ? 'bg-forest text-white shadow-sm' : 'border border-sage bg-white text-charcoal hover:border-pine'"
+                        class="touch-manipulation rounded-lg px-3 py-1.5 text-xs font-medium transition"
+                    >
+                        Kitchen Menu ({{ $kitchenDishes->count() }})
                     </button>
 
                     <a
@@ -231,13 +269,13 @@ new class extends Component
                     <input
                         type="search"
                         x-model="q"
-                        placeholder="Search ingredient..."
+                        :placeholder="viewMode === 'menu' ? 'Search dish or category...' : 'Search ingredient...'"
                         class="rounded-lg border-sage bg-white px-3 py-1.5 text-xs text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine"
                     >
                 </div>
             </div>
 
-            <div class="mt-4 overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
+            <div x-show="viewMode === 'ingredients'" class="mt-4 overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
                 <div class="overflow-x-auto">
                     <table class="min-w-full divide-y divide-sage text-xs">
                         <thead class="bg-surface/80">
@@ -254,7 +292,7 @@ new class extends Component
                                 @php
                                     $low = $inv->isLowStock();
                                     $zero = (float) $inv->stock_qty <= 0;
-                                    $linkedDishes = $inv->menuIngredients->pluck('menuItem')->filter();
+                                    $linkedDishes = $inv->menuIngredients->pluck('menuItem')->filter(fn ($m) => $m && $m->is_active && ! $m->is_archived);
                                 @endphp
                                 <tr x-show="showRow({{ $inv->id }})" class="hover:bg-canvas/60">
                                     <td class="px-4 py-3">
@@ -318,6 +356,72 @@ new class extends Component
                                     </td>
                                 </tr>
                             @endif
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- KITCHEN MENU & LIVE AUTO AVAILABILITY TABLE -->
+            <div x-cloak x-show="viewMode === 'menu'" class="mt-4 overflow-hidden rounded-lg border border-sage bg-white shadow-sm">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-sage text-xs">
+                        <thead class="bg-surface/80">
+                            <tr>
+                                <th class="px-4 py-3 text-left font-semibold text-charcoal">Dish &amp; Recipe Ingredients</th>
+                                <th class="px-3 py-3 text-left font-semibold text-charcoal">Category</th>
+                                <th class="px-3 py-3 text-right font-semibold text-charcoal">Price</th>
+                                <th class="px-4 py-3 text-left font-semibold text-charcoal">POS Status</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-sage">
+                            @foreach ($kitchenDishes as $dish)
+                                @php $soldOut = $dish->isSoldOut(); @endphp
+                                <tr x-show="showDish({{ $dish->id }})" class="hover:bg-canvas/60">
+                                    <td class="px-4 py-3">
+                                        <div class="font-semibold text-charcoal">{{ $dish->name }}</div>
+                                        @if ($dish->menuIngredients->isNotEmpty())
+                                            <div class="mt-1 flex flex-wrap gap-1">
+                                                @foreach ($dish->menuIngredients as $ing)
+                                                    @php
+                                                        $inv = $ing->inventoryItem;
+                                                        $short = $inv && (float) $inv->stock_qty < (float) $ing->quantity;
+                                                    @endphp
+                                                    @if ($inv)
+                                                        <button
+                                                            type="button"
+                                                            @click="quickRestock({{ $inv->id }})"
+                                                            title="Click to restock {{ $inv->name }}"
+                                                            @class([
+                                                                'rounded px-1.5 py-0.5 text-[10px] font-medium transition',
+                                                                'bg-red-100 text-red-800 hover:bg-red-200' => $short,
+                                                                'bg-surface text-charcoal/70 hover:bg-sage/40' => ! $short,
+                                                            ])
+                                                        >
+                                                            {{ $inv->name }}: {{ $inv->formattedQty((string) $ing->quantity) }} {{ $inv->unit }}
+                                                            @if ($short)
+                                                                (Short · {{ $inv->formattedQty() }} left)
+                                                            @endif
+                                                        </button>
+                                                    @endif
+                                                @endforeach
+                                            </div>
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-3 text-charcoal/75">{{ $dish->category?->name ?? '—' }}</td>
+                                    <td class="px-3 py-3 text-right font-semibold tabular-nums text-charcoal">₱{{ number_format((float) $dish->price, 2) }}</td>
+                                    <td class="px-4 py-3">
+                                        @if ($soldOut)
+                                            <span class="inline-block rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                                                Auto Sold Out
+                                            </span>
+                                        @else
+                                            <span class="inline-block rounded-full border border-selected/30 bg-selected/15 px-2 py-0.5 text-[11px] font-semibold text-forest">
+                                                Available
+                                            </span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
                         </tbody>
                     </table>
                 </div>
