@@ -43,19 +43,20 @@ new #[Layout('layouts.guest')] class extends Component
         <div x-data="{ showPassword: false }">
             <x-input-label for="password" :value="__('Password')" />
             <div class="relative mt-1.5">
-                <x-text-input
+                <input
                     wire:model="form.password"
+                    x-ref="passwordInput"
                     id="password"
-                    class="block w-full pr-10"
-                    ::type="showPassword ? 'text' : 'password'"
                     type="password"
+                    x-bind:type="showPassword ? 'text' : 'password'"
                     name="password"
                     required
                     autocomplete="current-password"
+                    class="block w-full rounded-lg border-sage bg-white pr-10 text-charcoal placeholder:text-charcoal/40 focus:border-pine focus:ring-pine {{ $errors->has('form.password') ? '!border-red-500 !bg-red-50/40 focus:!border-red-500 focus:!ring-red-500' : '' }}"
                 />
                 <button
                     type="button"
-                    @click="showPassword = !showPassword"
+                    @click="showPassword = !showPassword; $refs.passwordInput.type = showPassword ? 'text' : 'password'"
                     :aria-label="showPassword ? 'Hide password' : 'Show password'"
                     :title="showPassword ? 'Hide password' : 'Show password'"
                     class="touch-manipulation absolute inset-y-0 right-0 flex items-center pr-3 text-charcoal/55 transition hover:text-forest focus:outline-none"
